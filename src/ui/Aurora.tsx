@@ -116,11 +116,13 @@ half4 main(float2 p) {
     c = mixTo(c, float3(0.10, 0.82, 0.80), 0.26 * c2);
     c = mixTo(c, float3(0.52, 0.38, 0.98), 0.24 * c3);
   } else {
-    c = mixTo(c, float3(0.80, 0.88, 1.00), 0.22 * b1);
-    c = mixTo(c, float3(0.80, 0.96, 0.98), 0.20 * b2);
-    c = mixTo(c, float3(0.66, 0.80, 1.00), 0.46 * c1);
-    c = mixTo(c, float3(0.62, 0.93, 0.92), 0.40 * c2);
-    c = mixTo(c, float3(0.82, 0.76, 1.00), 0.36 * c3);
+    // On the light, warm background pale tints read as grey: the curtains are the logo's own blue, teal and violet,
+    // saturated (UI-113). The darkest spot stays light enough for the theme's text (over 9:1).
+    c = mixTo(c, float3(0.70, 0.84, 1.00), 0.30 * b1);
+    c = mixTo(c, float3(0.66, 0.94, 0.92), 0.26 * b2);
+    c = mixTo(c, float3(0.36, 0.62, 1.00), 0.50 * c1);
+    c = mixTo(c, float3(0.24, 0.82, 0.80), 0.44 * c2);
+    c = mixTo(c, float3(0.66, 0.50, 1.00), 0.40 * c3);
   }
   return half4(half3(c), 1.0);
 }

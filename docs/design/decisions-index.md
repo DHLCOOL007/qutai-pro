@@ -987,6 +987,7 @@ Moved to Details (ids retired, not reused): `LANG-4`, `LANG-11`, `LANG-12`, `LAN
 | `UI-110` | Mac: Return sends the message and the field keeps focus; ⇧Return and ⌥Return add a line. Elsewhere Return is a new line. | Owner | 2026-12-06 |
 | `UI-111` | The message box is one rounded box: the field on top, growing with its text up to 168 pt, the buttons in a row under it (attach left; language tag, microphone, Send right). | Owner | 2026-12-06 |
 | `UI-112` | A sent message no longer stays in the field: each send gives the field a new native view, and a late change with the sent text is ignored; cause likely, not reproduced. | Owner | 2026-12-06 |
+| `UI-113` | Light theme: the new tab page's curtains are saturated blue, teal and violet instead of pale tints; dark theme unchanged. | Owner | 2026-12-08 |
 
 Moved to Details (ids retired, not reused): `UI-2`, `UI-3`, `UI-5`, `UI-6`, `UI-7`, `UI-8`, `UI-11`, `UI-13`, `UI-20`
 
