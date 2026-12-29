@@ -524,6 +524,7 @@ Moved to Details (ids retired, not reused): `LOG-7`
 | `TABS-38` | Tab groups always stand before the loose tabs, in the strip, the tab screen and the tab order itself; a loose tab dragged in front of a group goes back behind them. | Owner | 2026-12-01 |
 | `TABS-39` | The last normal tab outside a group cannot be closed when it is an empty new tab (no ×, no menu item, ⌘W does nothing); close-all keeps it. | Owner | 2026-12-01 |
 | `TABS-40` | Tab previews are kept between starts: a small JPEG per open normal tab in the cache folder, removed when the tab closes or is no longer open at the next start; never incognito, never in a backup. | Owner | 2026-12-07 |
+| `TABS-41` | A cancelled touch is remembered for 400 ms so Android's `contextmenu` after a drag start (draggable images and links) still opens the long-press menu; scroll, move or a new touch forgets it | Owner (bug report); Default (400 ms) | 2026-12-29 |
 
 Moved to Details (ids retired, not reused): `TABS-3`, `TABS-4`, `TABS-5`, `TABS-8`
 

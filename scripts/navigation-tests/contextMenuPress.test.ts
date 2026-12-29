@@ -95,6 +95,48 @@ test('a cancelled touch (Android took the drag for scrolling or pull to refresh)
   }
 });
 
+test("a drag of the pressed image cancels the touch just before Android's contextmenu: the menu still opens, once", () => {
+  for (const cancel of ['touchcancel', 'pointercancel']) {
+    const p = fakePage();
+    p.fire('touchstart', p.touch());
+    p.wait(495);
+    p.fire(cancel);
+    p.wait(2);
+    assert.equal(p.fire('contextmenu'), true, cancel);
+    assert.equal(p.posted.length, 1, cancel);
+    assert.equal(p.fire('contextmenu'), true, cancel);
+    p.wait(1000);
+    assert.equal(p.posted.length, 1, cancel);
+    assert.equal(p.fire('touchend'), true, cancel);
+  }
+});
+
+test('a cancelled press is forgotten by a scroll, by a new touch and after a moment', () => {
+  const scrolled = fakePage();
+  scrolled.fire('touchstart', scrolled.touch());
+  scrolled.wait(100);
+  scrolled.fire('touchcancel');
+  scrolled.fire('scroll');
+  scrolled.fire('contextmenu');
+  assert.equal(scrolled.posted.length, 0);
+
+  const late = fakePage();
+  late.fire('touchstart', late.touch());
+  late.wait(100);
+  late.fire('pointercancel');
+  late.wait(400);
+  late.fire('contextmenu');
+  assert.equal(late.posted.length, 0);
+
+  const again = fakePage();
+  again.fire('touchstart', again.touch());
+  again.wait(100);
+  again.fire('touchcancel');
+  again.fire('touchstart', { touches: [{ clientX: 1, clientY: 1 }, { clientX: 2, clientY: 2 }] });
+  again.fire('contextmenu');
+  assert.equal(again.posted.length, 0);
+});
+
 test('any scroll after the touch starts (also inner scroll areas, seen in capture) cancels the press', () => {
   const p = fakePage();
   p.fire('touchstart', p.touch());

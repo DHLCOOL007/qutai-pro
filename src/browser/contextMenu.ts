@@ -7,6 +7,11 @@ const LONG_PRESS_MS = 500;
 const MOVE_TOLERANCE_PX = 10;
 /** A touch this soon after the page scrolled is stopping a fling, not pressing what is under it. */
 const FLING_MS = 150;
+/**
+ * How long a press that the system cancelled stays good for Android's own long press. A drag of the pressed image
+ * or link cancels the touch a few milliseconds before contextmenu arrives.
+ */
+const CANCEL_GRACE_MS = 400;
 
 /**
  * Detects long presses on links and images and reports them to the app, which shows its own menu. iOS's built-in
@@ -17,6 +22,10 @@ const FLING_MS = 150;
  * anything on the page scrolls, and a touch that stops a fling never starts one. Android's own long press
  * (contextmenu, which already ignores scrolls) opens the menu at once if it comes before the timer; the menu opens
  * once per press either way.
+ *
+ * A cancelled touch stops the timer but is remembered for a moment: on a draggable image or link the Android
+ * WebView starts a drag at the long press, cancels the touch and only then sends contextmenu. That contextmenu
+ * opens the menu for the remembered press; a scroll, a move or a new touch forgets it.
  */
 export const CONTEXT_MENU_SCRIPT = `(function () {
   if (window.__qutaiContextMenu) return;
@@ -42,9 +51,15 @@ export const CONTEXT_MENU_SCRIPT = `(function () {
   }
 
   var timer = null, pending = null, startX = 0, startY = 0, fired = false, lastScroll = 0;
-  function cancel() { clearTimeout(timer); timer = null; pending = null; }
-  function open() {
+  var held = null, heldAt = 0;
+  function cancel() { clearTimeout(timer); timer = null; pending = null; held = null; }
+  function cancelled() {
     var target = pending;
+    cancel();
+    if (target) { held = target; heldAt = Date.now(); }
+  }
+  function open(late) {
+    var target = pending || late;
     cancel();
     if (!target || fired) return;
     fired = true;
@@ -62,7 +77,7 @@ export const CONTEXT_MENU_SCRIPT = `(function () {
     startX = e.touches[0].clientX;
     startY = e.touches[0].clientY;
     pending = target;
-    timer = setTimeout(open, ${LONG_PRESS_MS});
+    timer = setTimeout(function () { open(); }, ${LONG_PRESS_MS});
   }, { capture: true, passive: true });
 
   document.addEventListener('touchmove', function (e) {
@@ -72,8 +87,8 @@ export const CONTEXT_MENU_SCRIPT = `(function () {
 
   // Scroll events don't bubble: the capture phase on document sees inner scroll areas too.
   document.addEventListener('scroll', function () { lastScroll = Date.now(); cancel(); }, { capture: true, passive: true });
-  document.addEventListener('touchcancel', cancel, { capture: true, passive: true });
-  document.addEventListener('pointercancel', cancel, { capture: true, passive: true });
+  document.addEventListener('touchcancel', cancelled, { capture: true, passive: true });
+  document.addEventListener('pointercancel', cancelled, { capture: true, passive: true });
 
   document.addEventListener('touchend', function (e) {
     cancel();
@@ -85,6 +100,7 @@ export const CONTEXT_MENU_SCRIPT = `(function () {
     if (!describe(e.target)) return;
     e.preventDefault();
     if (pending) open();
+    else if (held && Date.now() - heldAt < ${CANCEL_GRACE_MS}) open(held);
   }, true);
 })(); true;`;
 

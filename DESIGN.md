@@ -19,6 +19,7 @@ Last updated: 2026-12-08
 Newest first, one line per change to the design. What happened before 19 Nov 2026 is in
 [docs/design/history.md](docs/design/history.md).
 
+- **2026-12-29:** Android: a long press on a draggable image or link opens the menu again; the WebView cancels the touch for a drag just before its own long-press event, and that cancelled press is now remembered for a moment (`TABS-41`; owner's report, cause confirmed on the emulator).
 - **2026-12-08:** Light theme: the new tab page's aurora is drawn in saturated blue, teal and violet; the pale tints looked grey on the light background (`UI-113`; owner chose from three palettes).
 - **2026-12-07:** A failed step ("This step didn't work") is shown in the panel only, no longer on the strip over the page (`WORK-18`); tab previews are kept on the phone between starts of the app and removed when the tab closes (`TABS-40`) (owner).
 - **2026-12-06:** Assistant panel and address bar: the message box is one rounded box with the field on top, growing with its text (`UI-111`); a sent message no longer stays in the field (`UI-112`); on a Mac Return sends (`UI-110`), the mouse selects text in the panel (`UI-108`) and the panel is wider (`UI-109`); inline completion skips an address that would not fit the field, so the view stays where the user types (`UI-91`) (owner).
