@@ -3002,6 +3002,12 @@ export const tr: Record<keyof typeof en, string> = {
   "report.failedTitle": "Bildirim gönderilemedi",
   // Settings regrouped (UI-54…UI-58).
   "settings.answersSection": "Yanıtlar",
+  "settings.longTasksSection": "Uzun görevler",
+  "settings.maxSteps": "En Fazla Adım",
+  "settings.maxStepsHint": "Kendi anahtarınızla mesaj başına asistanın atabileceği en fazla adım (10–20000). Varsayılan 5000.",
+  "settings.keepLastScreenshots": "Son Ekran Görüntülerini Sakla",
+  "settings.keepLastScreenshotsHint": "Yapay zekâya her istekte gönderilen ekran görüntüsü sayısı (1–10). Eskileri kısa bir notla değiştirilir. Varsayılan 2.",
+  "action.watchChartSignal": "Grafik sinyali izleniyor",
   "settings.memorySection": "Hafıza ve talimatlar",
   "settings.permissions": "İzinler",
   "settings.permissionsSummary": "İşlemler, ödemeler, betikler, kişiler, takvim",

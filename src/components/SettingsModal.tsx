@@ -29,7 +29,16 @@ import { getLanguage, LANGUAGE_INFO, LANGUAGES, t, type Language } from '../i18n
 import { chooseLanguage, chosenLanguage, languageChoiceMode } from '../i18n/appLanguage';
 import type { LegalKind } from '../legal/documents';
 import type { Settings, SettingsPatch } from '../storage/settings';
-import { BAR_POSITION_FIELD, barPosition } from '../storage/settings';
+import {
+  BAR_POSITION_FIELD,
+  barPosition,
+  clampKeepLastScreenshots,
+  clampMaxSteps,
+  KEEP_SCREENSHOTS_MAX,
+  KEEP_SCREENSHOTS_MIN,
+  MAX_STEPS_MAX,
+  MAX_STEPS_MIN,
+} from '../storage/settings';
 import { Icon, IconName } from '../ui/Icon';
 import { Button } from '../ui/Button';
 import { GroupItem, GroupLink, GroupSwitch, LinkRow, Segment, SettingsSection } from '../ui/SettingsRows';
@@ -411,6 +420,30 @@ function SettingsPages({
                 value={settings.showActionMarker}
                 onChange={(showActionMarker) => set({ showActionMarker })}
               />
+            </SettingsSection>
+            <SettingsSection title={t('settings.longTasksSection')}>
+              <GroupItem>
+                <NumericSettingField
+                  label={t('settings.maxSteps')}
+                  hint={t('settings.maxStepsHint')}
+                  value={settings.maxSteps}
+                  min={MAX_STEPS_MIN}
+                  max={MAX_STEPS_MAX}
+                  clamp={clampMaxSteps}
+                  onSave={(maxSteps) => set({ maxSteps })}
+                />
+              </GroupItem>
+              <GroupItem>
+                <NumericSettingField
+                  label={t('settings.keepLastScreenshots')}
+                  hint={t('settings.keepLastScreenshotsHint')}
+                  value={settings.keepLastScreenshots}
+                  min={KEEP_SCREENSHOTS_MIN}
+                  max={KEEP_SCREENSHOTS_MAX}
+                  clamp={clampKeepLastScreenshots}
+                  onSave={(keepLastScreenshots) => set({ keepLastScreenshots })}
+                />
+              </GroupItem>
             </SettingsSection>
             <SettingsSection title={t('settings.memorySection')}>
               <GroupSwitch
@@ -1059,6 +1092,66 @@ function RadioRow({ label, selected, onPress }: { label: string; selected: boole
 // No "Answer briefly" example: short answers are the assistant's own rule (INTRO-34).
 const INSTRUCTION_EXAMPLES = ['settings.customExample2'] as const;
 
+/** A persisted numeric setting (Max Steps, Keep Last Screenshots): saved clamped on end-editing/unmount. */
+function NumericSettingField({
+  label,
+  hint,
+  value,
+  min,
+  max,
+  clamp,
+  onSave,
+}: {
+  label: string;
+  hint: string;
+  value: number;
+  min: number;
+  max: number;
+  clamp: (n: number) => number;
+  onSave: (n: number) => void;
+}) {
+  const styles = useStyles();
+  const palette = usePalette();
+  const [text, setText] = useState(String(value));
+  const latest = useRef({ text, value, onSave, clamp });
+  useEffect(() => {
+    latest.current = { text, value, onSave, clamp };
+  });
+  const save = (raw = text) => {
+    const parsed = Number(raw.replace(/[^0-9]/g, ''));
+    const next = clamp(parsed || value);
+    setText(String(next));
+    if (next !== value) onSave(next);
+  };
+  useEffect(
+    () => () => {
+      const { text: last, value: saved, onSave: store, clamp: clampFn } = latest.current;
+      const parsed = Number(last.replace(/[^0-9]/g, ''));
+      const next = clampFn(parsed || saved);
+      if (next !== saved) store(next);
+    },
+    [],
+  );
+  return (
+    <>
+      <Text style={styles.itemLabel}>{label}</Text>
+      <Text style={styles.hint}>{hint}</Text>
+      <TextInput
+        style={styles.numericInput}
+        value={text}
+        onChangeText={(next) => setText(next.replace(/[^0-9]/g, '').slice(0, 5))}
+        onEndEditing={() => save()}
+        keyboardType="number-pad"
+        inputMode="numeric"
+        returnKeyType="done"
+        placeholder={`${min}–${max}`}
+        placeholderTextColor={palette.textSecondary}
+        accessibilityLabel={label}
+      />
+    </>
+  );
+}
+
 /**
  * Settings › Assistant › Custom instructions: saved when the field loses focus (and when the page closes), so
  * typing doesn't rewrite secure storage on every key. Examples are added as their own line with a tap.
@@ -1205,6 +1298,19 @@ const useStyles = makeStyles((c) => ({
   /** The first section of a page sits closer to the header. */
   first: { marginTop: 4 },
   radioRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 46, paddingHorizontal: 14, paddingVertical: 10 },
+  numericInput: {
+    color: c.text,
+    minHeight: 44,
+    borderRadius: radii.control,
+    paddingHorizontal: 12,
+    paddingTop: 10,
+    paddingBottom: 10,
+    backgroundColor: c.sunken,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: c.border,
+    fontSize: 15,
+    marginTop: 6,
+  },
   customInput: {
     color: c.text,
     minHeight: 96,

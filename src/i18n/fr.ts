@@ -3004,6 +3004,12 @@ export const fr: Record<keyof typeof en, string> = {
   "report.failedTitle": "Impossible d'envoyer le signalement",
   // Settings regrouped (UI-54…UI-58).
   "settings.answersSection": "Réponses",
+  "settings.longTasksSection": "Tâches longues",
+  "settings.maxSteps": "Étapes max.",
+  "settings.maxStepsHint": "Nombre maximal d'étapes de l'assistant par message avec votre clé (10–20000). Par défaut 5000.",
+  "settings.keepLastScreenshots": "Garder les dernières captures",
+  "settings.keepLastScreenshotsHint": "Captures incluses dans chaque requête à l'IA (1–10). Les plus anciennes sont remplacées par une courte note. Par défaut 2.",
+  "action.watchChartSignal": "Surveillance du signal du graphique",
   "settings.memorySection": "Mémoire et instructions",
   "settings.permissions": "Autorisations",
   "settings.permissionsSummary": "Actions, paiements, scripts, contacts, agenda",

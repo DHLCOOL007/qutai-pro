@@ -148,6 +148,8 @@ export const TOOL_TABLE: Readonly<Record<string, ToolSpec>> = {
   close_tabs: { target: 'agentTab', tab: 'optional', background: true, logged: false, gates: ['site'] },
   take_notes: { target: 'agentTab', tab: 'optional', background: true, logged: false, gates: ['site'] },
   wait: { target: 'none', tab: 'optional', background: true, logged: false, gates: [] },
+  // Read-only in-page DOM watch (TradingView); foreground so the WebView's timers keep running at 1s.
+  watch_chart_signal: { ...PAGE_READ, background: false, logged: true },
 
   // ---------- The app's own data and the phone ----------
   remember: { target: 'none', tab: 'none', background: true, logged: true, gates: [] },

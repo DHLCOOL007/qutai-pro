@@ -98,16 +98,16 @@ internal object AppLanguage {
   private data class Shortcut(val id: String, val url: String, val icon: Int, val short: Int, val long: Int)
 
   private val SHORTCUTS = listOf(
-    Shortcut("new_tab", "qutai://new-tab", R.drawable.qutai_shortcut_new_tab, R.string.qutai_shortcut_new_tab, R.string.qutai_shortcut_new_tab),
+    Shortcut("new_tab", "qutaipro://new-tab", R.drawable.qutai_shortcut_new_tab, R.string.qutai_shortcut_new_tab, R.string.qutai_shortcut_new_tab),
     Shortcut(
       "new_private_tab",
-      "qutai://new-private-tab",
+      "qutaipro://new-private-tab",
       R.drawable.qutai_shortcut_private_tab,
       R.string.qutai_shortcut_private_tab_short,
       R.string.qutai_shortcut_private_tab,
     ),
-    Shortcut("ask", "qutai://ask", R.drawable.qutai_shortcut_ask, R.string.qutai_shortcut_ask, R.string.qutai_shortcut_ask),
-    Shortcut("scan", "qutai://scan", R.drawable.qutai_shortcut_scan, R.string.qutai_shortcut_scan_short, R.string.qutai_shortcut_scan),
+    Shortcut("ask", "qutaipro://ask", R.drawable.qutai_shortcut_ask, R.string.qutai_shortcut_ask, R.string.qutai_shortcut_ask),
+    Shortcut("scan", "qutaipro://scan", R.drawable.qutai_shortcut_scan, R.string.qutai_shortcut_scan_short, R.string.qutai_shortcut_scan),
   )
 
   /** Shortcuts and widget in Qutai's language (`tag`, "" = the phone's). */
@@ -134,7 +134,7 @@ internal object AppLanguage {
           .setIcon(IconCompat.createWithResource(context, s.icon))
           .setActivity(launch)
           .setRank(rank)
-          // The same qutai:// link the static shortcuts carried: JavaScript handles it behind the app lock (and an
+          // The same qutaipro:// link the static shortcuts carried: JavaScript handles it behind the app lock (and an
           // incognito tab behind the incognito lock), exactly as before.
           .setIntent(Intent(Intent.ACTION_VIEW, Uri.parse(s.url)).setComponent(launch))
           .build()

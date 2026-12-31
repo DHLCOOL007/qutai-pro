@@ -2999,6 +2999,12 @@ export const es: Record<keyof typeof en, string> = {
   "report.failedTitle": "No se pudo enviar la denuncia",
   // Settings regrouped (UI-54…UI-58).
   "settings.answersSection": "Respuestas",
+  "settings.longTasksSection": "Tareas largas",
+  "settings.maxSteps": "Pasos máximos",
+  "settings.maxStepsHint": "Máximo de pasos del asistente por mensaje con tu clave (10–20000). Predeterminado 5000.",
+  "settings.keepLastScreenshots": "Conservar últimas capturas",
+  "settings.keepLastScreenshotsHint": "Capturas incluidas en cada solicitud a la IA (1–10). Las anteriores se sustituyen por una nota breve. Predeterminado 2.",
+  "action.watchChartSignal": "Observando la señal del gráfico",
   "settings.memorySection": "Memoria e instrucciones",
   "settings.permissions": "Permisos",
   "settings.permissionsSummary": "Acciones, pagos, scripts, contactos, calendario",

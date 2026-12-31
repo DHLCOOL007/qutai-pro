@@ -32,22 +32,22 @@ const { AndroidConfig, withAndroidManifest, withDangerousMod, withInfoPlist } = 
 const SHORTCUTS = [
   {
     id: 'new_tab',
-    url: 'qutai://new-tab',
+    url: 'qutaipro://new-tab',
     ios: { title: 'New tab', symbol: 'plus.square.on.square' },
   },
   {
     id: 'new_private_tab',
-    url: 'qutai://new-private-tab',
+    url: 'qutaipro://new-private-tab',
     ios: { title: 'New incognito tab', symbol: 'eyeglasses' },
   },
   {
     id: 'ask',
-    url: 'qutai://ask',
+    url: 'qutaipro://ask',
     ios: { title: 'Ask Qutai', symbol: 'sparkles' },
   },
   {
     id: 'scan',
-    url: 'qutai://scan',
+    url: 'qutaipro://scan',
     ios: { title: 'Scan QR code', symbol: 'qrcode.viewfinder' },
   },
 ];

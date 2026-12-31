@@ -14,9 +14,9 @@ What was measured and changed in the November 2026 performance pass (the cost of
 
 ## The rules
 
-- **`PERF-3`** The system prompt and tool list stay byte-identical within a task (time, tab and identity go in the user's message; tool order fixed); only the newest screenshot is sent.
+- **`PERF-3`** The system prompt and tool list stay byte-identical within a task (time, tab and identity go in the user's message; tool order fixed); only the newest screenshots (Keep Last Screenshots, default 2) are sent.
   Status: Default (manager or implementing session; open to change) · Why: any change in the fixed part ends the cache · Source: docs/performance-2026-11.md › A
-- **`PERF-4`** A task has at most 40 steps (research 80), which bounds the conversation's size.
+- **`PERF-4`** Qutai Pro (this fork, own-key): a task's step cap is Settings › Assistant › Max Steps, default 5000 (10–20000; research uses the same setting); Qutai Credits keeps the server's limit. Outgoing requests keep only the Keep Last Screenshots setting's image payloads (default 2, 1–10); older image blocks are replaced with "[previous screenshot pruned to save context]" on the outgoing copy only (stored history is not mutated), so long sessions stay below provider per-minute token caps.
   Status: Default (manager or implementing session; open to change) · Why: reason not recorded · Source: docs/performance-2026-11.md › A
 - **`PERF-5`** Answer-length limits stay as they are (Anthropic 8,192 tokens with no thinking; OpenAI and Gemini 32,000).
   Status: Default (manager or implementing session; open to change) · Why: providers bill what is generated, not the limit, so there is no saving · Source: docs/performance-2026-11.md › A

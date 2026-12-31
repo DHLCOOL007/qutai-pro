@@ -48,6 +48,7 @@ const TOOL_ICONS: Record<string, IconName> = {
   draft_whatsapp: 'message',
   take_notes: 'notes',
   wait: 'wait',
+  watch_chart_signal: 'view',
   remember: 'memory',
   forget: 'memory',
   add_calendar_event: 'calendar',

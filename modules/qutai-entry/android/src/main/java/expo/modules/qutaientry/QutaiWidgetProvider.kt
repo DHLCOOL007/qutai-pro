@@ -13,7 +13,7 @@ import android.widget.RemoteViews
 
 /**
  * The home screen widget: a search bar that opens Qutai with the address field ready, the assistant button, and
- * New tab / Private tab / Scan QR. Every tap is a qutai:// link to the app (src/device/entryPoints.ts handles it
+ * New tab / Private tab / Scan QR. Every tap is a qutaipro:// link to the app (src/device/entryPoints.ts handles it
  * like any other, after the app lock). The widget shows no personal data (no history or tabs): a home screen is
  * seen by others. Nothing runs in the background; it is drawn once per placement or resize.
  */
@@ -46,15 +46,15 @@ class QutaiWidgetProvider : AppWidgetProvider() {
     setTextViewText(R.id.qutai_widget_hint_text, hint)
     setContentDescription(R.id.qutai_widget_search, hint)
     setContentDescription(R.id.qutai_widget_ask, text.getString(R.string.qutai_widget_ask))
-    setOnClickPendingIntent(R.id.qutai_widget_search, link(context, "qutai://new-tab", 1))
-    setOnClickPendingIntent(R.id.qutai_widget_ask, link(context, "qutai://ask", 2))
+    setOnClickPendingIntent(R.id.qutai_widget_search, link(context, "qutaipro://new-tab", 1))
+    setOnClickPendingIntent(R.id.qutai_widget_ask, link(context, "qutaipro://ask", 2))
     if (layout == R.layout.qutai_widget) {
       setTextViewText(R.id.qutai_widget_new_tab_text, text.getString(R.string.qutai_widget_new_tab))
       setTextViewText(R.id.qutai_widget_private_tab_text, text.getString(R.string.qutai_widget_private_tab))
       setTextViewText(R.id.qutai_widget_scan_text, text.getString(R.string.qutai_widget_scan))
-      setOnClickPendingIntent(R.id.qutai_widget_new_tab, link(context, "qutai://new-tab", 3))
-      setOnClickPendingIntent(R.id.qutai_widget_private_tab, link(context, "qutai://new-private-tab", 4))
-      setOnClickPendingIntent(R.id.qutai_widget_scan, link(context, "qutai://scan", 5))
+      setOnClickPendingIntent(R.id.qutai_widget_new_tab, link(context, "qutaipro://new-tab", 3))
+      setOnClickPendingIntent(R.id.qutai_widget_private_tab, link(context, "qutaipro://new-private-tab", 4))
+      setOnClickPendingIntent(R.id.qutai_widget_scan, link(context, "qutaipro://scan", 5))
     }
   }
 

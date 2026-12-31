@@ -98,6 +98,9 @@ files and PDFs. Site levels and approvals are in [section 5](05-site-permissions
 - **`TOOL-34`** Only an answer the user has just given counts as "asked about this action". The hidden-value question skips the "Ask before actions" confirmation for the very `type` it was asked for; a later `type` that runs on that answer (the same value, the same site, later in the task) has not been asked about and gets the confirmation like any other action when the setting or the site asks for one.
   Status: Default (implementing session, 26 Nov 2026 code review; owner chose the security package; open to change) · Why: every hidden-value `type` was marked as asked, also when nothing was shown, so with "Ask before actions" on the second use of a value went through with no question at all · Enforced: In the app: src/agent/tools/gates.ts (hiddenGate returns `asked` or `run`), src/agent/executeTool.ts · Tests: scripts/approval-tests/hiddenGate.test.ts · Source: 26 Nov 2026 code review
 
+- **`TOOL-35`** Qutai Pro adds `watch_chart_signal`: a read-only in-page TradingView DOM watcher (legend OHLC, MA ribbon EMA 9/21 decimals, Paper Trading position/equity) polling locally every pollMs (default 1000ms, zero tokens while waiting) that resolves the tick an entry (FLAT + LONG/SHORT EMA condition) or exit-or-flat condition triggers, immediately for a snapshot, or with a timeout snapshot after timeoutSeconds (default 120, max 600; bridge timeout +10s). The `wait` tool's cap is 300 seconds per call.
+  Status: Default (Qutai Pro fork; owner-requested) · Why: 1-second chart watching without burning LLM tokens or screenshots · Enforced: In the app: src/agent/tools/chartWatch.ts, src/browser/pageScript.ts (watchChartSignal), src/agent/toolTable.ts · Source: Qutai Pro build spec
+
 ## Details
 
 **Messages and reminders**

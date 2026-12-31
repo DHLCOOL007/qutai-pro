@@ -3004,6 +3004,12 @@ export const id: Record<keyof typeof en, string> = {
   "report.failedTitle": "Laporan tidak dapat dikirim",
   // Settings regrouped (UI-54…UI-58).
   "settings.answersSection": "Jawaban",
+  "settings.longTasksSection": "Tugas panjang",
+  "settings.maxSteps": "Langkah Maks",
+  "settings.maxStepsHint": "Jumlah langkah terbanyak asisten per pesan dengan kunci Anda (10–20000). Default 5000.",
+  "settings.keepLastScreenshots": "Simpan Tangkapan Terakhir",
+  "settings.keepLastScreenshotsHint": "Tangkapan layar dalam setiap permintaan ke AI (1–10). Yang lebih lama diganti catatan singkat. Default 2.",
+  "action.watchChartSignal": "Memantau sinyal grafik",
   "settings.memorySection": "Memori dan petunjuk",
   "settings.permissions": "Izin",
   "settings.permissionsSummary": "Tindakan, pembayaran, skrip, kontak, kalender",

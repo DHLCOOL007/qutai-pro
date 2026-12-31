@@ -104,6 +104,8 @@ export type ModelRequest = {
   /** Deep research: allows more searches and more search context per request. */
   research?: boolean;
   turns: Turn[];
+  /** Image payloads kept in the outgoing copy (providers.ts prunes older ones); default 2. */
+  keepLastScreenshots?: number;
   signal: AbortSignal;
   /** When set, the reply is streamed and text arrives here piece by piece (providers that support it). */
   onText?: (delta: string) => void;

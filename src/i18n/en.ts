@@ -336,6 +336,7 @@ export const en = {
   'notifications.incognitoGone': 'The incognito tab you set this notification from is closed, so we opened your first tab.',
   'action.clickAt': 'Tapping at ({x}, {y})',
   'action.wait': 'Waiting {seconds}s',
+  'action.watchChartSignal': 'Watching the chart signal',
 
   'find.placeholder': 'Find in page',
   'find.none': 'No matches',
@@ -2998,6 +2999,11 @@ export const en = {
   "report.failedTitle": "Couldn't send the report",
   // Settings regrouped (UI-54…UI-58).
   "settings.answersSection": "Answers",
+  "settings.longTasksSection": "Long tasks",
+  "settings.maxSteps": "Max Steps",
+  "settings.maxStepsHint": "Most steps the assistant may take for one message with your own key (10–20000). Default 5000.",
+  "settings.keepLastScreenshots": "Keep Last Screenshots",
+  "settings.keepLastScreenshotsHint": "Screenshots kept in each request to the AI (1–10). Older ones are replaced with a short note to save context. Default 2.",
   "settings.memorySection": "Memory and instructions",
   "settings.permissions": "Permissions",
   "settings.permissionsSummary": "Actions, payments, scripts, contacts, calendar",

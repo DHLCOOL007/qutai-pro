@@ -563,6 +563,7 @@ Moved to Details (ids retired, not reused): `TABS-3`, `TABS-4`, `TABS-5`, `TABS-
 | `TOOL-32` | "Ask before actions" is read at every tool call; a change during a task applies from its next step | Default | 2026-11-21 |
 | `TOOL-33` | `open_settings` `default_browser` is Android only; on iOS it refuses and opens nothing; profile id changed. | Owner | 2026-11-21 |
 | `TOOL-34` | Only a hidden-value question just answered skips the action confirmation; later uses of the grant are confirmed like any action. | Default | 2026-11-26 |
+| `TOOL-35` | `watch_chart_signal` polls a TradingView chart's DOM in-page (default 1s, zero tokens) and returns on entry/exit/snapshot/timeout; `wait` cap is 300s. | Default |  |
 
 Moved to Details (ids retired, not reused): `TOOL-4`, `TOOL-18`, `TOOL-28`
 
@@ -1092,7 +1093,7 @@ Moved to Details (ids retired, not reused): `INTRO-7`, `INTRO-13`, `INTRO-15`, `
 | Id | Decision | Status | Date |
 |---|---|---|---|
 | `PERF-3` | The system prompt and tool list stay byte-identical within a task (time, tab and identity go in the user's… | Default |  |
-| `PERF-4` | A task has at most 40 steps (research 80), which bounds the conversation's size. | Default |  |
+| `PERF-4` | Qutai Pro own-key step cap is the Max Steps setting (default 5000, 10–20000); outgoing requests keep the newest screenshots only (Keep Last Screenshots, default 2), older ones pruned to a text note on the outgoing copy. | Default |  |
 | `PERF-5` | Answer-length limits stay as they are (Anthropic 8,192 tokens with no thinking; OpenAI and Gemini 32,000). | Default |  |
 | `PERF-6` | Not done: a one-hour cache, OpenAI's cache key, sending page changes instead of full readings, and changes… | Default |  |
 | `PERF-7` | Today every request sends the full tool list (about 10,000 tokens) with the full descriptions; sending… | **Waiting** |  |

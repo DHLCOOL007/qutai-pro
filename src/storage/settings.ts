@@ -66,6 +66,10 @@ export type Settings = {
    * rules (agent/systemPrompt.ts customInstructionsPrompt). Short answers are the assistant's own rule, not a line here (INTRO-34).
    */
   customInstructions: string;
+  /** Settings › Assistant › Max Steps: the own-key agent loop's step cap for one message (10..20000, default 5000). Qutai Credits keeps the server's limit. */
+  maxSteps: number;
+  /** Settings › Assistant › Keep Last Screenshots: image payloads kept in outgoing requests (1..10, default 2); older ones are pruned to a text note. */
+  keepLastScreenshots: number;
   /** The assistant may use the provider's web search (each search is billed to the user's API key). */
   webSearch: boolean;
   /** Block requests to known ad and tracker servers. */
@@ -204,6 +208,8 @@ export const DEFAULT_SETTINGS: Settings = {
   textZoom: 100,
   memoryEnabled: true,
   customInstructions: '',
+  maxSteps: 5000,
+  keepLastScreenshots: 2,
   webSearch: true,
   blockAds: true,
   hideCookieBanners: true,
@@ -259,6 +265,8 @@ const KEYS = {
   textZoom: 'text_zoom',
   memoryEnabled: 'memory_enabled',
   customInstructions: 'custom_instructions',
+  maxSteps: 'max_steps',
+  keepLastScreenshots: 'keep_last_screenshots',
   webSearch: 'web_search',
   blockAds: 'block_ads',
   hideCookieBanners: 'hide_cookie_banners',
@@ -333,6 +341,23 @@ export function clampTextZoom(value: number): number {
   return Math.min(TEXT_ZOOM_MAX, Math.max(TEXT_ZOOM_MIN, Math.round(value / 10) * 10));
 }
 
+export const MAX_STEPS_MIN = 10;
+export const MAX_STEPS_MAX = 20000;
+export const MAX_STEPS_DEFAULT = 5000;
+export const KEEP_SCREENSHOTS_MIN = 1;
+export const KEEP_SCREENSHOTS_MAX = 10;
+export const KEEP_SCREENSHOTS_DEFAULT = 2;
+
+export function clampMaxSteps(value: number): number {
+  return Number.isFinite(value) ? Math.min(MAX_STEPS_MAX, Math.max(MAX_STEPS_MIN, Math.round(value))) : MAX_STEPS_DEFAULT;
+}
+
+export function clampKeepLastScreenshots(value: number): number {
+  return Number.isFinite(value)
+    ? Math.min(KEEP_SCREENSHOTS_MAX, Math.max(KEEP_SCREENSHOTS_MIN, Math.round(value)))
+    : KEEP_SCREENSHOTS_DEFAULT;
+}
+
 /** A language or tag for voice input ("tr", "en-GB"); also the backup's check (backup/payload.ts). */
 export function isLanguageTag(value: string | null): value is string {
   return !!value && /^[a-zA-Z]{2,3}(?:[-_][a-zA-Z0-9]{2,8}){0,3}$/.test(value);
@@ -366,6 +391,8 @@ export async function loadSettings(): Promise<Settings> {
     textZoom,
     memoryEnabled,
     customInstructions,
+    maxSteps,
+    keepLastScreenshots,
     webSearch,
     blockAds,
     hideCookieBanners,
@@ -421,6 +448,8 @@ export async function loadSettings(): Promise<Settings> {
     get(KEYS.textZoom),
     get(KEYS.memoryEnabled),
     get(KEYS.customInstructions),
+    get(KEYS.maxSteps),
+    get(KEYS.keepLastScreenshots),
     get(KEYS.webSearch),
     get(KEYS.blockAds),
     get(KEYS.hideCookieBanners),
@@ -487,6 +516,8 @@ export async function loadSettings(): Promise<Settings> {
     textZoom: clampTextZoom(Number(textZoom) || DEFAULT_SETTINGS.textZoom),
     memoryEnabled: memoryEnabled !== 'false',
     customInstructions: cleanCustomInstructions(customInstructions ?? ''),
+    maxSteps: clampMaxSteps(Number(maxSteps) || MAX_STEPS_DEFAULT),
+    keepLastScreenshots: clampKeepLastScreenshots(Number(keepLastScreenshots) || KEEP_SCREENSHOTS_DEFAULT),
     webSearch: webSearch !== 'false',
     blockAds: blockAds !== 'false',
     hideCookieBanners: hideCookieBanners !== 'false',
@@ -620,6 +651,8 @@ export async function saveSettings(settings: Settings): Promise<void> {
     set(KEYS.textZoom, String(settings.textZoom)),
     set(KEYS.memoryEnabled, String(settings.memoryEnabled)),
     set(KEYS.customInstructions, cleanCustomInstructions(settings.customInstructions)),
+    set(KEYS.maxSteps, String(clampMaxSteps(settings.maxSteps))),
+    set(KEYS.keepLastScreenshots, String(clampKeepLastScreenshots(settings.keepLastScreenshots))),
     set(KEYS.webSearch, String(settings.webSearch)),
     set(KEYS.blockAds, String(settings.blockAds)),
     set(KEYS.hideCookieBanners, String(settings.hideCookieBanners)),

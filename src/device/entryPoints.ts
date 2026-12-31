@@ -114,7 +114,7 @@ const APP_LINK_PARAMS: Record<string, string[]> = {
 /** A qutai:// link, or null for anything else (including the development client's own links). */
 export function entryFromAppLink(url: string): Entry | null {
   if (url.length > MAX_APP_LINK || isSignInLink(url)) return null;
-  const match = /^qutai:\/\/([a-z-]+)\/?(?:\?([^#]*))?$/i.exec(url);
+  const match = /^qutaipro:\/\/([a-z-]+)\/?(?:\?([^#]*))?$/i.exec(url);
   if (!match) return null;
   const action = match[1].toLowerCase();
   const allowed = Object.hasOwn(APP_LINK_PARAMS, action) ? APP_LINK_PARAMS[action] : undefined;

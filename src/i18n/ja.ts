@@ -3005,6 +3005,12 @@ export const ja: Record<keyof typeof en, string> = {
   "report.failedTitle": "報告を送信できませんでした",
   // Settings regrouped (UI-54…UI-58).
   "settings.answersSection": "回答",
+  "settings.longTasksSection": "長いタスク",
+  "settings.maxSteps": "最大ステップ数",
+  "settings.maxStepsHint": "自分のキーで1メッセージあたりアシスタントが実行できる最大ステップ数（10–20000）。初期値5000。",
+  "settings.keepLastScreenshots": "直近のスクリーンショットを保持",
+  "settings.keepLastScreenshotsHint": "AIへの各リクエストに含めるスクリーンショット数（1–10）。古いものは短い注記に置き換えられます。初期値2。",
+  "action.watchChartSignal": "チャートシグナルを監視中",
   "settings.memorySection": "メモリと指示",
   "settings.permissions": "権限",
   "settings.permissionsSummary": "操作、支払い、スクリプト、連絡先、カレンダー",

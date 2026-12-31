@@ -3004,6 +3004,12 @@ export const ru: Record<keyof typeof en, string> = {
   "report.failedTitle": "Не удалось отправить жалобу",
   // Settings regrouped (UI-54…UI-58).
   "settings.answersSection": "Ответы",
+  "settings.longTasksSection": "Длинные задачи",
+  "settings.maxSteps": "Макс. шагов",
+  "settings.maxStepsHint": "Максимум шагов помощника на сообщение с вашим ключом (10–20000). По умолчанию 5000.",
+  "settings.keepLastScreenshots": "Хранить последние снимки",
+  "settings.keepLastScreenshotsHint": "Снимки экрана в каждом запросе к ИИ (1–10). Более старые заменяются короткой заметкой. По умолчанию 2.",
+  "action.watchChartSignal": "Отслеживание сигнала графика",
   "settings.memorySection": "Память и инструкции",
   "settings.permissions": "Разрешения",
   "settings.permissionsSummary": "Действия, оплата, скрипты, контакты, календарь",

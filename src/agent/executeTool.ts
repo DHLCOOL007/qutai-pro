@@ -54,6 +54,7 @@ import { siteRulesStep, scriptStep, pageCustomStep, pageTool } from './tools/pag
 import { offerCallLog, offerCallTool, draftSmsLog, draftSmsTool, draftWhatsAppLog, draftWhatsAppTool } from './tools/phone';
 import { hiddenNeedlesFor, isViewSource, AgentTabClosedError, tabClosed } from './tools/shared';
 import { readTab, tabsTool } from './tools/tabs';
+import { watchChartSignalTool } from './tools/chartWatch';
 
 export { describeToolCall } from './tools/describe';
 
@@ -532,6 +533,7 @@ const IN_TAB_TOOLS = table<InTabTool>([
   ['upload_image', (_name, input, ctx, tab) => uploadImageTool(input, ctx, tab)],
   ['upload_file', (_name, input, ctx, tab) => uploadFileTool(input, ctx, tab)],
   ['request_approval', (_name, input, ctx, tab) => requestApprovalTool(input, ctx, tab)],
+  ['watch_chart_signal', (_name, input, ctx, tab) => watchChartSignalTool(input, ctx, tab)],
 ]);
 
 /**

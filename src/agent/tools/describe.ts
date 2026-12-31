@@ -131,6 +131,8 @@ export function describeToolCall(name: string, input: Record<string, unknown>): 
       return t('action.takeNotes');
     case 'wait':
       return t('action.wait', { seconds: str(input.seconds) });
+    case 'watch_chart_signal':
+      return t('action.watchChartSignal');
     case 'remember':
       // Noting that it asked the user about a topic saves nothing (`MEM-27`).
       if (askedMarker(input.text, input.category)) return t('action.gettingToKnow');

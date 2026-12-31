@@ -1,7 +1,7 @@
 {
   "expo": {
-    "name": "Qutai",
-    "slug": "qutai",
+    "name": "Qutai Pro",
+    "slug": "qutai-pro",
     "version": "0.1.53",
     "orientation": "default",
     "icon": "./assets/icon.png",
@@ -18,7 +18,7 @@
         }
       },
       "buildNumber": "153",
-      "bundleIdentifier": "com.sonsuzdongu.qutai",
+      "bundleIdentifier": "com.dhl.qutai.pro",
       "privacyManifests": {
         "NSPrivacyAccessedAPITypes": [
           {
@@ -111,6 +111,7 @@
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
+      "./plugins/withFreeSideload",
       "expo-secure-store",
       "expo-sharing",
       [
@@ -265,6 +266,6 @@
       "ru": "./locales/ru.json",
       "id": "./locales/id.json"
     },
-    "scheme": "qutai"
+    "scheme": "qutaipro"
   }
 }

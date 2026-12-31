@@ -21,7 +21,7 @@ import {
 import { getBackgroundCount, isForeground, waitForForeground } from '../utils/foreground';
 import type { AlwaysAllowKind } from './alwaysAllow';
 import { withAttachedImages } from './attachedImages';
-import { compactHistory, releaseOldImages, requestHistory } from './history';
+import { compactHistory, requestHistory } from './history';
 import { backgroundBlocker, describeToolCall, executeTool, ToolContext } from './executeTool';
 import { prepareStepTarget } from './stepTarget';
 import { toolIcon, WEB_SEARCH_ICON } from './toolIcons';
@@ -45,7 +45,8 @@ import { cutText } from '../utils/wellFormed';
 import { randomBase36 } from '../utils/ids';
 import { untilStopped } from '../utils/sleep';
 
-const MAX_STEPS = 40;
+/** Own-key step cap default; Settings › Assistant › Max Steps overrides it (10..20000). */
+const MAX_STEPS = 5000;
 // The prompt parts live in systemPrompt.ts (exported to the agent profile for Qutai Credits); re-exported here for
 // the screens that show them.
 export { LAST_STEP_PROMPT, RESEARCH_PROMPT, WEB_SEARCH_PROMPT };
@@ -58,8 +59,8 @@ export const NO_IMAGE_INPUT =
 export const NO_IMAGE_INPUT_ATTACHMENT =
   "This model can't take images, so the attachment can't be shown. Tell the user to switch to a model that takes " +
   'images (the model under the panel title) if they want you to look at it.';
-/** Research reads many pages, so it may take more steps. */
-const MAX_RESEARCH_STEPS = 80;
+/** Research reads many pages; it uses the same Max Steps setting as a normal task. */
+const MAX_RESEARCH_STEPS = MAX_STEPS;
 /** Tools whose result shows the agent the page's content, which makes the page a source. */
 const READING_TOOLS = new Set(['read_page', 'read_source', 'view_screenshot']);
 const MAX_SOURCES = 10;
@@ -100,6 +101,10 @@ export type AgentOptions = ToolContext & {
   onEvent: (event: AgentEvent) => void;
   /** The user's custom instructions from settings; '' or absent for none. */
   customInstructions?: string;
+  /** Settings › Assistant › Max Steps (own-key loop cap; Qutai Credits server limits still win). */
+  maxSteps?: number;
+  /** Settings › Assistant › Keep Last Screenshots (outgoing image payloads kept). */
+  keepLastScreenshots?: number;
   /**
    * Whether the user allowed a kind of confirmation for good ("Don't ask again", agent/alwaysAllow.ts); read at each
    * confirmation, since Settings can change it during a task. Such a confirmation is skipped, without pausing.
@@ -227,7 +232,7 @@ async function runSteps(opts: AgentOptions, meter: ReturnType<typeof createAnswe
   };
 
   const serverSteps = opts.research ? opts.serverLimits?.maxResearchSteps : opts.serverLimits?.maxSteps;
-  const maxSteps = serverSteps ?? (opts.research ? MAX_RESEARCH_STEPS : MAX_STEPS);
+  const maxSteps = serverSteps ?? opts.maxSteps ?? (opts.research ? MAX_RESEARCH_STEPS : MAX_STEPS);
   // Qutai Credits: the continuation of the answer that paused in the last step, sent with this one.
   let continuation: RelayPause | null = null;
   const pauseEnds = () => {
@@ -243,7 +248,9 @@ async function runSteps(opts: AgentOptions, meter: ReturnType<typeof createAnswe
     let streamed = false;
     setBackgroundStep(t('background.thinking'));
     const prompt = await systemPrompt(opts);
-    const sendTurns = await withAttachedImages(requestHistory(turns, opts.serverLimits?.maxImages));
+    const sendTurns = await withAttachedImages(
+      requestHistory(turns, opts.serverLimits?.maxImages, opts.keepLastScreenshots ?? 2),
+    );
     let reply: Awaited<ReturnType<typeof provider.call>>;
     // The same on every send of this step: Qutai Credits charges an identical re-send of it once (README › Relay).
     const stepKey = newStepKey();
@@ -266,6 +273,7 @@ async function runSteps(opts: AgentOptions, meter: ReturnType<typeof createAnswe
             }
           : undefined,
         turns: sendTurns,
+        keepLastScreenshots: opts.keepLastScreenshots ?? 2,
         agent: {
           step,
           ...(prompt.memory ? { memory: prompt.memory.text } : {}),
@@ -508,8 +516,8 @@ async function runSteps(opts: AgentOptions, meter: ReturnType<typeof createAnswe
       });
     }
     turns.push({ role: 'tool_results', results });
-    // Only the newest screenshot stays in memory (the requests are unchanged by it).
-    releaseOldImages(turns);
+    // Stored history is never mutated for pruning: older screenshots are pruned only from the outgoing
+    // request copy (agent/history.ts compactHistory + ai/pruneImages.ts in providers.ts).
     opts.onStep?.();
     // The run ends with the question; the user's answer starts the next one.
     if (waitingForUser) return;

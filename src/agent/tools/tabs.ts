@@ -105,7 +105,7 @@ export async function tabsTool(name: string, input: Record<string, unknown>, ctx
         return { content: `Closed ${closing.length} tab(s). Open tabs:\n${tabList(ctx)}`, isError: false };
       }
       case 'wait': {
-        const seconds = Math.min(Math.max(Number(input.seconds) || 1, 0), 10);
+        const seconds = Math.min(Math.max(Number(input.seconds) || 1, 0), 300);
         await sleep(seconds * 1000, ctx.signal);
         return { content: `Waited ${seconds}s.`, isError: false };
       }

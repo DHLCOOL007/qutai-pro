@@ -11,8 +11,9 @@ export const KEEP_FULL_RESULTS = 2;
  * KEEP_FULL_RESULTS and KEEP_FULL_RESULTS + COMPACT_BATCH - 1 results are sent in full.
  */
 export const COMPACT_BATCH = 2;
-const KEEP_IMAGES = 1;
-const SCREENSHOT_REMOVED = '\n[Older screenshot removed]';
+/** Default screenshots kept in a request; the Keep Last Screenshots setting overrides it (1..10). */
+export const KEEP_IMAGES = 2;
+const SCREENSHOT_REMOVED = '\n[previous screenshot pruned to save context]';
 /** Results longer than this (in characters) are the ones compacted. */
 export const COMPACT_THRESHOLD = 1500;
 
@@ -61,10 +62,11 @@ export function pairToolCalls(turns: Turn[]): Turn[] {
   return out ?? turns;
 }
 
-export function compactHistory(turns: Turn[], maxImages?: number, batch = COMPACT_BATCH): Turn[] {
+export function compactHistory(turns: Turn[], maxImages?: number, batch = COMPACT_BATCH, keepImages = KEEP_IMAGES): Turn[] {
+  const keepScreenshots = Math.max(0, Math.floor(keepImages) || 0);
   turns = pairToolCalls(turns);
   // A server's limit on images per request (Qutai Credits' maxImages) leaves room for the latest screenshot.
-  const userImageCap = maxImages ? Math.max(0, Math.min(MAX_SENT_IMAGES, maxImages - KEEP_IMAGES)) : MAX_SENT_IMAGES;
+  const userImageCap = maxImages ? Math.max(0, Math.min(MAX_SENT_IMAGES, maxImages - keepScreenshots)) : MAX_SENT_IMAGES;
   // The oldest `cut` of the large results are cut: none until there are more than KEEP_FULL_RESULTS, then
   // whole batches of `batch`.
   let large = 0;
@@ -106,7 +108,7 @@ export function compactHistory(turns: Turn[], maxImages?: number, batch = COMPAC
       let r = original;
       // Screenshots cost far more than text, so only the latest ones are kept.
       if (r.images?.length) {
-        if (keptImages < KEEP_IMAGES) keptImages++;
+        if (keptImages < keepScreenshots) keptImages++;
         else r = { ...r, images: undefined, content: `${r.content}${SCREENSHOT_REMOVED}` };
       }
       if (original.content.length <= COMPACT_THRESHOLD) return r;
@@ -200,8 +202,8 @@ export function boundHistory(turns: Turn[]): Turn[] {
 }
 
 /** The history a request is built from: compacted (compactHistory), then bounded (boundHistory). */
-export function requestHistory(turns: Turn[], maxImages?: number): Turn[] {
-  return boundHistory(compactHistory(turns, maxImages));
+export function requestHistory(turns: Turn[], maxImages?: number, keepImages = KEEP_IMAGES): Turn[] {
+  return boundHistory(compactHistory(turns, maxImages, COMPACT_BATCH, keepImages));
 }
 
 /**
@@ -209,7 +211,7 @@ export function requestHistory(turns: Turn[], maxImages?: number): Turn[] {
  * conversation; older ones lose them in place, with the same note compactHistory gives them, so every request is
  * byte for byte what it was (the prompt cache is unaffected). Attached images are files, read for each request.
  */
-export function releaseOldImages(turns: Turn[]): void {
+export function releaseOldImages(turns: Turn[], keepImages = KEEP_IMAGES): void {
   let kept = 0;
   for (let i = turns.length - 1; i >= 0; i--) {
     const turn = turns[i];
@@ -217,7 +219,7 @@ export function releaseOldImages(turns: Turn[]): void {
     for (let j = turn.results.length - 1; j >= 0; j--) {
       const r = turn.results[j];
       if (!r.images?.length) continue;
-      if (kept < KEEP_IMAGES) {
+      if (kept < keepImages) {
         kept++;
         continue;
       }

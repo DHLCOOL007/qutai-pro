@@ -2990,6 +2990,12 @@ export const de: Record<keyof typeof en, string> = {
   "report.failedTitle": "Meldung konnte nicht gesendet werden",
   // Settings regrouped (UI-54…UI-58).
   "settings.answersSection": "Antworten",
+  "settings.longTasksSection": "Lange Aufgaben",
+  "settings.maxSteps": "Max. Schritte",
+  "settings.maxStepsHint": "Höchstzahl der Schritte des Assistenten pro Nachricht mit eigenem Schlüssel (10–20000). Standard 5000.",
+  "settings.keepLastScreenshots": "Letzte Screenshots behalten",
+  "settings.keepLastScreenshotsHint": "Screenshots in jeder Anfrage an die KI (1–10). Ältere werden durch eine kurze Notiz ersetzt. Standard 2.",
+  "action.watchChartSignal": "Chart-Signal wird beobachtet",
   "settings.memorySection": "Gedächtnis und Anweisungen",
   "settings.permissions": "Berechtigungen",
   "settings.permissionsSummary": "Aktionen, Zahlungen, Skripte, Kontakte, Kalender",

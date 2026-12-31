@@ -112,6 +112,7 @@ export type PageCommand =
   | 'enterFacts'
   | 'scriptFacts'
   | 'scriptSnapshot'
+  | 'watchChartSignal'
   | 'back';
 
 /** Commands that search the text on screen: in reader mode they run in the reader view. */

@@ -401,6 +401,8 @@ async function runTask(host: TaskHost, task: Task, start: Started) {
       privacy: chat.privacy,
       memory: settings.memoryEnabled ? host.memory : undefined,
       customInstructions: settings.customInstructions,
+      maxSteps: settings.maxSteps,
+      keepLastScreenshots: settings.keepLastScreenshots,
       // Research without web search would be guesswork, so it always searches. Only where the provider has its own
       // web search; elsewhere the assistant searches in the browser.
       webSearch: getProvider(provider).webSearch && (settings.webSearch || research),

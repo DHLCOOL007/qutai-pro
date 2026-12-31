@@ -177,7 +177,7 @@ public class QutaiEntryAppDelegate: ExpoAppDelegateSubscriber {
     performActionFor shortcutItem: UIApplicationShortcutItem,
     completionHandler: @escaping (Bool) -> Void
   ) {
-    let handled = shortcutItem.type.hasPrefix("qutai://")
+    let handled = shortcutItem.type.hasPrefix("qutaipro://")
     if handled {
       EntryQueue.shared.add(["url": shortcutItem.type])
     }

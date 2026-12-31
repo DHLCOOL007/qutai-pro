@@ -2922,6 +2922,141 @@ export const PAGE_SCRIPT = String.raw`
     return out;
   }
 
+  // ---------- watch_chart_signal: in-page TradingView DOM watcher ----------
+  // Polls the live DOM with setInterval (default 1000ms) at zero LLM-token cost and resolves the exact
+  // tick the entry/exit condition triggers, immediately for a snapshot, or with a timeout snapshot.
+  function watchVisible(el) {
+    if (!el) return false;
+    try {
+      var r = el.getBoundingClientRect();
+      if (!r.width && !r.height) return false;
+      var st = window.getComputedStyle(el);
+      return st.display !== 'none' && st.visibility !== 'hidden';
+    } catch (e) { return true; }
+  }
+  function watchText(el) { return el ? clean(el.innerText || el.textContent || '') : ''; }
+  function watchDecimals(text) {
+    var m = String(text || '').match(/\d[\d,]*\.\d+/g) || [];
+    return m.map(function (x) { return parseFloat(x.replace(/,/g, '')); }).filter(function (x) { return isFinite(x); });
+  }
+  function watchLabelled(text, label) {
+    var re = new RegExp('(?:^|[\\s·•|])' + label + '\\s*[:=]?\\s*(-?\\d[\\d,]*\\.?\\d*)');
+    var m = String(text || '').match(re);
+    return m ? parseFloat(m[1].replace(/,/g, '')) : null;
+  }
+  function chartSnapshot() {
+    var legendEl = document.querySelector('[data-name="legend-series-item"]');
+    var legendText = watchText(legendEl);
+    if (!legendText) {
+      // Top legend fallback: the first legend-ish element that carries OHLC labels.
+      var cands = document.querySelectorAll('[data-name*="legend"], [class*="legend"]');
+      for (var i = 0; i < cands.length; i++) {
+        var t = watchText(cands[i]);
+        if (/\bO\s*-?\d/.test(t) && /\bC\s*-?\d/.test(t)) { legendText = t; break; }
+      }
+    }
+    var o = watchLabelled(legendText, 'O');
+    var h = watchLabelled(legendText, 'H');
+    var l = watchLabelled(legendText, 'L');
+    var c = watchLabelled(legendText, 'C');
+    if (o === null || c === null) {
+      var dec = watchDecimals(legendText);
+      if (dec.length >= 4) { o = dec[0]; h = dec[1]; l = dec[2]; c = dec[3]; }
+    }
+    var ema9 = null, ema21 = null, maText = '';
+    var sources = document.querySelectorAll('[data-name="legend-source-item"]');
+    for (var j = 0; j < sources.length; j++) {
+      var st2 = watchText(sources[j]);
+      if (/MA\s*ribbon/i.test(st2)) {
+        maText = st2;
+        // Decimal numbers only, so integer period labels (9, 21, 100, 200) are ignored:
+        // 1st decimal = ema9, 2nd decimal = ema21.
+        var vals = watchDecimals(st2);
+        if (vals.length > 0) ema9 = vals[0];
+        if (vals.length > 1) ema21 = vals[1];
+        break;
+      }
+    }
+    var bodyText = document.body ? String(document.body.innerText || '') : '';
+    var isPaperTrading = /paper\s*trading/i.test(bodyText);
+    var positionState = 'UNKNOWN';
+    var flatVisible = /nothing to show yet/i.test(bodyText);
+    var openVisible = false;
+    var buttons = document.querySelectorAll('button, [role="button"]');
+    for (var k = 0; k < buttons.length; k++) {
+      if (watchVisible(buttons[k]) && /close\s*(position|trade)/i.test(watchText(buttons[k]))) { openVisible = true; break; }
+    }
+    if (!openVisible && /BTCUSDT[^\n]{0,80}\b(Long|Short)\b/i.test(bodyText)) openVisible = true;
+    if (flatVisible && !openVisible) positionState = 'FLAT';
+    else if (openVisible) positionState = 'OPEN';
+    else if (flatVisible) positionState = 'FLAT';
+    var paperEquity = null;
+    var eq = bodyText.match(/(?:paper\s*)?equity[^\d$€£-]{0,30}([$€£]?\s*-?\d[\d,]*\.\d{2})/i);
+    if (eq) paperEquity = eq[1].replace(/\s+/g, '');
+    var signal = 'NONE';
+    if (o !== null && c !== null && ema9 !== null && ema21 !== null) {
+      if (ema9 > ema21 && c > ema9 && c > o) signal = 'LONG';
+      else if (ema9 < ema21 && c < ema9 && c < o) signal = 'SHORT';
+    }
+    return {
+      o: o, h: h, l: l, c: c,
+      ema9: ema9, ema21: ema21,
+      signal: signal,
+      isPaperTrading: isPaperTrading,
+      positionState: positionState,
+      paperEquity: paperEquity,
+      legendText: cut(legendText, 300),
+      maRibbonText: cut(maText, 300),
+      url: location.href,
+      at: new Date().toISOString()
+    };
+  }
+  function watchChartSignal(opts) {
+    opts = opts || {};
+    var mode = opts.mode === 'exit_or_flat' || opts.mode === 'snapshot' ? opts.mode : 'entry';
+    var timeoutSeconds = Math.min(600, Math.max(5, Number(opts.timeoutSeconds) || 120));
+    var pollMs = Math.min(5000, Math.max(500, Number(opts.pollMs) || 1000));
+    return new Promise(function (resolve) {
+      var latest = null;
+      var done = false;
+      var interval = null;
+      var timer = null;
+      function finish(payload) {
+        if (done) return;
+        done = true;
+        if (interval !== null) clearInterval(interval);
+        if (timer !== null) clearTimeout(timer);
+        resolve(payload);
+      }
+      function tick() {
+        var snap;
+        try { snap = chartSnapshot(); } catch (e) { snap = latest; }
+        if (snap) latest = snap;
+        if (!latest) return;
+        if (mode === 'snapshot') {
+          finish(Object.assign({ triggered: true, mode: mode }, latest));
+        } else if (mode === 'exit_or_flat' && latest.positionState === 'FLAT') {
+          finish(Object.assign({ triggered: true, mode: mode }, latest));
+        } else if (
+          mode === 'entry' &&
+          latest.positionState === 'FLAT' &&
+          (latest.signal === 'LONG' || latest.signal === 'SHORT')
+        ) {
+          finish(Object.assign({ triggered: true, mode: mode }, latest));
+        }
+      }
+      tick();
+      if (done) return;
+      interval = setInterval(tick, pollMs);
+      timer = setTimeout(function () {
+        var snap = latest;
+        try { snap = chartSnapshot() || latest; } catch (e) {}
+        finish(Object.assign({ triggered: false, reason: 'timeout', mode: mode }, snap || {}));
+      }, timeoutSeconds * 1000);
+    });
+  }
+  // ---------- end watch_chart_signal ----------
+
   var commands = {
     pageSignals: pageSignals,
     siteIcons: siteIcons,
@@ -2974,7 +3109,8 @@ export const PAGE_SCRIPT = String.raw`
     maskFields: maskFields,
     maskEnd: maskEnd,
     resourceHosts: resourceHosts,
-    optionDetails: optionDetails
+    optionDetails: optionDetails,
+    watchChartSignal: watchChartSignal
   };
   for (var name in commands) __qutaiAgent[name] = commands[name];
 })();

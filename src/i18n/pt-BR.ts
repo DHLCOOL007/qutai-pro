@@ -3005,6 +3005,12 @@ export const ptBR: Record<keyof typeof en, string> = {
   "report.failedTitle": "Não foi possível enviar a denúncia",
   // Settings regrouped (UI-54…UI-58).
   "settings.answersSection": "Respostas",
+  "settings.longTasksSection": "Tarefas longas",
+  "settings.maxSteps": "Passos máximos",
+  "settings.maxStepsHint": "Máximo de passos do assistente por mensagem com sua chave (10–20000). Padrão 5000.",
+  "settings.keepLastScreenshots": "Manter últimas capturas",
+  "settings.keepLastScreenshotsHint": "Capturas incluídas em cada solicitação à IA (1–10). As mais antigas são substituídas por uma nota breve. Padrão 2.",
+  "action.watchChartSignal": "Observando o sinal do gráfico",
   "settings.memorySection": "Memória e instruções",
   "settings.permissions": "Permissões",
   "settings.permissionsSummary": "Ações, pagamentos, scripts, contatos, agenda",

@@ -77,7 +77,7 @@ test('a very long conversation: the request is bounded, starts at a message with
   // The same history always gives the same request.
   assert.deepEqual(requestHistory(turns), sent);
   // At most one image is sent (the newest screenshot).
-  assert.equal(sent.flatMap((t) => (t.role === 'tool_results' ? t.results.flatMap((r) => r.images ?? []) : [])).length, 1);
+  assert.equal(sent.flatMap((t) => (t.role === 'tool_results' ? t.results.flatMap((r) => r.images ?? []) : [])).length, 1); // bounded history: earlier screenshots are shortened away, the current task's stays
 });
 
 test('a short conversation is sent exactly as before', () => {
@@ -121,7 +121,7 @@ test('old screenshots leave memory without changing any request', () => {
   const before = JSON.stringify(compactHistory(turns));
   releaseOldImages(turns);
   const held = turns.flatMap((t) => (t.role === 'tool_results' ? t.results.flatMap((r) => r.images ?? []) : [])).length;
-  assert.equal(held, 1, 'only the newest screenshot is held');
+  assert.equal(held, 2, 'only the newest screenshots are held (Keep Last Screenshots default)');
   assert.equal(JSON.stringify(compactHistory(turns)), before);
 });
 

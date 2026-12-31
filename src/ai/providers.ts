@@ -11,6 +11,7 @@ import { openrouter } from './openrouter';
 import { catalogModel } from './openrouterModels';
 import { aiConsent } from './consent';
 import { ConsentNeededError } from './consentLogic';
+import { pruneScreenshots } from './pruneImages';
 import type { Provider, ProviderId } from './types';
 
 /**
@@ -25,6 +26,8 @@ function recorded(provider: Provider): Provider {
   const wrapped: Provider = Object.create(provider);
   wrapped.call = async (req) => {
     if (!(await aiConsent.ensure({ provider: provider.id, endpoint: req.endpoint }, req.signal))) throw new ConsentNeededError();
+    // Rolling screenshot pruning on the outgoing copy only (ai/pruneImages.ts): every provider, stored history untouched.
+    req = { ...req, turns: pruneScreenshots(req.turns, req.keepLastScreenshots ?? 2) };
     const at = Date.now();
     const id = recordRequest(provider.id, req);
     let reply;

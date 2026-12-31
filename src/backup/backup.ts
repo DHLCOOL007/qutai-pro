@@ -14,7 +14,15 @@ import { parseState, STATE_KEY } from './server/logic';
 import { loadScriptKey } from '../device/scriptKey';
 import { shareBackupFile } from '../device/backupFile';
 import { getDb, holdDb } from '../storage/db';
-import { clampTextZoom, DEFAULT_SETTINGS, loadSettings, saveSettings, Settings } from '../storage/settings';
+import {
+  clampKeepLastScreenshots,
+  clampMaxSteps,
+  clampTextZoom,
+  DEFAULT_SETTINGS,
+  loadSettings,
+  saveSettings,
+  Settings,
+} from '../storage/settings';
 import { decryptBackup, encryptBackup, Progress } from './crypto';
 import { applyBackup, ApplyMode, collectBackup, ExportChoice } from './database';
 import { BackupPayload, BackupSettings, PAYLOAD_VERSION, parseBackup, serializeBackup } from './payload';
@@ -70,6 +78,8 @@ export const BACKUP_POLICY = {
   textZoom: 'backup',
   memoryEnabled: 'backup',
   customInstructions: 'backup',
+  maxSteps: 'backup',
+  keepLastScreenshots: 'backup',
   webSearch: 'backup',
   blockAds: 'backup',
   hideCookieBanners: 'backup',
@@ -133,6 +143,8 @@ export function backupSettings(s: Settings): BackupSettings {
     textZoom: s.textZoom,
     memoryEnabled: s.memoryEnabled,
     customInstructions: s.customInstructions,
+    maxSteps: s.maxSteps,
+    keepLastScreenshots: s.keepLastScreenshots,
     // This phone already took out the retired example lines (settings.ts), so a restore leaves the text as it is.
     retiredInstructionsRemoved: true,
     webSearch: s.webSearch,
@@ -244,6 +256,8 @@ export function mergeSettings(current: Settings, p: BackupPayload, mode: ApplyMo
     take('textZoom', s.textZoom === undefined ? undefined : clampTextZoom(s.textZoom));
     take('memoryEnabled', s.memoryEnabled);
     take('customInstructions', s.customInstructions);
+    take('maxSteps', s.maxSteps === undefined ? undefined : clampMaxSteps(s.maxSteps));
+    take('keepLastScreenshots', s.keepLastScreenshots === undefined ? undefined : clampKeepLastScreenshots(s.keepLastScreenshots));
     take('webSearch', s.webSearch);
     take('blockAds', s.blockAds);
     take('hideCookieBanners', s.hideCookieBanners);

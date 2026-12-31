@@ -3003,6 +3003,12 @@ export const ko: Record<keyof typeof en, string> = {
   "report.failedTitle": "신고를 보내지 못했습니다",
   // Settings regrouped (UI-54…UI-58).
   "settings.answersSection": "답변",
+  "settings.longTasksSection": "긴 작업",
+  "settings.maxSteps": "최대 단계",
+  "settings.maxStepsHint": "내 키로 메시지당 어시스턴트가 수행할 수 있는 최대 단계 수(10–20000). 기본값 5000.",
+  "settings.keepLastScreenshots": "최근 스크린샷 유지",
+  "settings.keepLastScreenshotsHint": "AI 요청마다 포함되는 스크린샷 수(1–10). 오래된 것은 짧은 메모로 대체됩니다. 기본값 2.",
+  "action.watchChartSignal": "차트 신호 감시 중",
   "settings.memorySection": "메모리와 지침",
   "settings.permissions": "권한",
   "settings.permissionsSummary": "동작, 결제, 스크립트, 연락처, 캘린더",
