@@ -1,0 +1,109 @@
+name: Build Qutai Pro unsigned IPA
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-ios-ipa
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 120
+    env:
+      EXPO_PUBLIC_PRO_MODE: "off"
+      CI: "true"
+    steps:
+      - name: Checkout (no submodules)
+        uses: actions/checkout@v4
+        with:
+          submodules: false
+
+      - name: Setup Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies (applies patches/ via postinstall)
+        run: npm ci
+
+      - name: Typecheck
+        run: npx tsc --noEmit
+
+      - name: Expo prebuild iOS (own-key, pro mode off)
+        run: QUTAI_STORE_PACKAGE=1 EXPO_PUBLIC_PRO_MODE=off npx expo prebuild --platform ios --clean --non-interactive
+
+      - name: Point Xcode JS bundling at Node
+        run: echo "export NODE_BINARY=$(command -v node)" > ios/.xcode.env.local
+
+      - name: Show generated entitlements (must be free-sideload safe)
+        run: |
+          find ios -name "*.entitlements" -maxdepth 3 -print -exec cat {} \; || true
+
+      - name: CocoaPods install
+        run: cd ios && pod install
+
+      - name: Build unsigned Release device app
+        run: |
+          set -euo pipefail
+          WORKSPACE=$(find ios -maxdepth 1 -name "*.xcworkspace" | head -n 1)
+          if [ -z "$WORKSPACE" ]; then echo "No .xcworkspace found in ios/"; ls -la ios; exit 1; fi
+          SCHEME=$(xcodebuild -workspace "$WORKSPACE" -list -json | python3 -c "import json,sys; d=json.load(sys.stdin); schemes=d['workspace']['schemes']; print(next((s for s in schemes if 'Pods' not in s), schemes[0]))")
+          echo "Workspace: $WORKSPACE"
+          echo "Scheme: $SCHEME"
+          xcodebuild -workspace "$WORKSPACE" -scheme "$SCHEME" -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath ios/build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" AD_HOC_CODE_SIGNING_ALLOWED=NO build
+
+      - name: Package unsigned IPA and verify standalone JS bundle
+        run: |
+          set -euo pipefail
+          APP=$(find ios/build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -n 1)
+          if [ -z "$APP" ]; then echo "No .app built"; find ios/build -maxdepth 4 | head -50; exit 1; fi
+          echo "Built app: $APP"
+          ls -la "$APP"
+          BUNDLE=""
+          for candidate in "$APP/main.jsbundle" "$APP/main.jsbundle.hbc"; do
+            if [ -s "$candidate" ]; then BUNDLE="$candidate"; break; fi
+          done
+          if [ -z "$BUNDLE" ]; then
+            BUNDLE=$(find "$APP" -maxdepth 2 \( -name "main.jsbundle" -o -name "*.hbc" \) -size +0c | head -n 1)
+          fi
+          if [ -z "$BUNDLE" ] || [ ! -s "$BUNDLE" ]; then
+            echo "ERROR: standalone JS bundle (main.jsbundle/Hermes) missing or empty inside $APP"
+            exit 1
+          fi
+          echo "Standalone JS bundle verified: $BUNDLE ($(stat -f%z "$BUNDLE") bytes)"
+          rm -rf Payload Qutai-Pro-unsigned.ipa
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry Qutai-Pro-unsigned.ipa Payload
+          SIZE=$(stat -f%z Qutai-Pro-unsigned.ipa)
+          echo "Qutai-Pro-unsigned.ipa size: $SIZE bytes"
+          if [ "$SIZE" -le 10485760 ]; then echo "ERROR: IPA is not larger than 10 MB"; exit 1; fi
+          unzip -l Qutai-Pro-unsigned.ipa | grep -E "Payload/[^/]+\.app/(main\.jsbundle|Info\.plist)" | head -5
+
+      - name: Publish/update GitHub Release (latest)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if gh release view latest >/dev/null 2>&1; then
+            gh release upload latest Qutai-Pro-unsigned.ipa --clobber
+            gh release edit latest --title "Qutai Pro Unsigned IPA" --notes "Latest automated build"
+          else
+            gh release create latest Qutai-Pro-unsigned.ipa --title "Qutai Pro Unsigned IPA" --notes "Latest automated build"
+          fi
+          gh release view latest --json assets --jq '.assets[] | "\(.name) \(.size) bytes \(.url)"'
+
+      - name: Upload IPA artifact (backup)
+        uses: actions/upload-artifact@v4
+        with:
+          name: Qutai-Pro-unsigned-ipa
+          path: Qutai-Pro-unsigned.ipa
+          if-no-files-found: error
