@@ -3,7 +3,7 @@ import { afterAnswer, isAlwaysAllowed, type AlwaysAllowKind } from '../agent/alw
 import type { ToolContext } from '../agent/executeTool';
 import type { AgentOptions } from '../agent/runAgent';
 import type { MemoryStore } from '../agent/memory';
-import { postingWithoutAsking, scriptsWithoutAsking, siteKey } from '../agent/sitePolicy';
+import { parseTrustedDomains, postingWithoutAsking, scriptsWithoutAsking, siteKey } from '../agent/sitePolicy';
 import { appStore, appsChanged } from '../apps/appStore';
 import { appRunner } from '../apps/runnerState';
 import type { Browser } from '../browser/Browser';
@@ -241,6 +241,7 @@ export function taskToolContext(
     apps: appsAccess(chat, scope),
     imageUsed: (id) => chat.markImageUsed(id),
     confirmByDefault: () => settings().confirmActions,
+    autoApproveDomains: () => parseTrustedDomains(settings().autoApproveDomains),
     sites: services.sitePermissions,
     log: services.log,
     history: services.history,

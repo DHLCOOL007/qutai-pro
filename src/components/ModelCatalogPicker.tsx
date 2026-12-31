@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, Text, TextInput, View } from 'react-native';
 import { CatalogModel, searchCatalog } from '../ai/openrouterCatalog';
 import { Catalog, getCatalog, loadCatalog, onCatalogChange, refreshCatalog } from '../ai/openrouterModels';
+import { firstApiKey } from '../ai/keyRotation';
 import { t } from '../i18n';
 import { plainError } from '../ai/plainError';
 import { formatDateTime, formatNumber } from '../i18n/format';
@@ -52,7 +53,7 @@ export function ModelCatalogPicker({
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const key = apiKey.trim();
+  const key = firstApiKey(apiKey);
 
   const refresh = () => {
     if (!key || loading) return;

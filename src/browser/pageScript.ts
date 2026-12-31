@@ -2993,7 +2993,7 @@ export const PAGE_SCRIPT = String.raw`
     var paperEquity = null;
     var eq = bodyText.match(/(?:paper\s*)?equity[^\d$€£-]{0,30}([$€£]?\s*-?\d[\d,]*\.\d{2})/i);
     if (eq) paperEquity = eq[1].replace(/\s+/g, '');
-    var signal = 'NONE';
+    var signal = 'WAIT';
     if (o !== null && c !== null && ema9 !== null && ema21 !== null) {
       if (ema9 > ema21 && c > ema9 && c > o) signal = 'LONG';
       else if (ema9 < ema21 && c < ema9 && c < o) signal = 'SHORT';
@@ -3014,7 +3014,7 @@ export const PAGE_SCRIPT = String.raw`
   function watchChartSignal(opts) {
     opts = opts || {};
     var mode = opts.mode === 'exit_or_flat' || opts.mode === 'snapshot' ? opts.mode : 'entry';
-    var timeoutSeconds = Math.min(600, Math.max(5, Number(opts.timeoutSeconds) || 120));
+    var timeoutSeconds = Math.min(3600, Math.max(5, Number(opts.timeoutSeconds) || 120));
     var pollMs = Math.min(5000, Math.max(500, Number(opts.pollMs) || 1000));
     return new Promise(function (resolve) {
       var latest = null;

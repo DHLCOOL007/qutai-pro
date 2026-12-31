@@ -30,7 +30,7 @@ import type { Db } from '../storage/db';
 import { HiddenNeedle, redactHidden } from './hiddenValues';
 import { Memory, MemoryStore } from './memory';
 import { PersonalKind } from './personalData';
-import { decide, policyName, SitePolicy, siteKey } from './sitePolicy';
+import { decide, Decision, isTrustedDomain, policyName, SiteLevel, SitePolicy, siteKey } from './sitePolicy';
 import { enterGate, pressGate, requestApprovalTool, secretFieldGate, type OutwardApproval } from './approvalTool';
 import { CARD_NUMBER_TEXT, containsCardNumber, type ApprovalGrants } from './outwardApproval';
 import { isLoggedCall, toolSpec, withScheme, type Gate, type ToolSpec } from './toolTable';
@@ -83,6 +83,8 @@ export type ToolContext = {
    * (TOOL-32); a plain value is for tests.
    */
   confirmByDefault?: boolean | (() => boolean);
+  /** Auto-Approve Trusted Domains (settings): action confirmations are skipped on these domains (exact/subdomain). Blocked/read-only refusals and payment/publish/script approvals still apply. */
+  autoApproveDomains?: string[] | (() => string[]);
   /** Per-site permissions (allow, ask, read-only, blocked). */
   sites?: SitePolicy;
   /** Browsing history search (search_history); absent in tests or when unavailable. */
@@ -252,6 +254,14 @@ function confirmsByDefault(ctx: ToolContext): boolean {
   return typeof setting === 'function' ? setting() : (setting ?? true);
 }
 
+/** Site decision, with Auto-Approve Trusted Domains skipping only the confirmation prompt. */
+function decisionFor(name: string, input: Record<string, unknown>, host: string | null, level: SiteLevel, ctx: ToolContext): Decision {
+  const decision = decide(policyName(name, input), host, level, ctx.confirm ? confirmsByDefault(ctx) : false);
+  if (decision.kind !== 'confirm') return decision;
+  const domains = typeof ctx.autoApproveDomains === 'function' ? ctx.autoApproveDomains() : (ctx.autoApproveDomains ?? []);
+  return isTrustedDomain(host, domains) ? { kind: 'run' } : decision;
+}
+
 /** The page a call acts on (its site decides the permission and is written in the action history), or null. */
 function actionTarget(spec: ToolSpec, input: Record<string, unknown>, ctx: ToolContext): { url: string; tab?: Tab } | null {
   if (spec.target === 'none') return null;
@@ -279,7 +289,7 @@ export function backgroundBlocker(
   const target = actionTarget(spec, input, ctx);
   const host = target ? siteKey(target.url) : null;
   const level = host && ctx.sites ? ctx.sites.levelFor(host) : 'default';
-  const decision = decide(policyName(name, input), host, level, ctx.confirm ? confirmsByDefault(ctx) : false);
+  const decision = decisionFor(name, input, host, level, ctx);
   if (decision.kind === 'confirm' && ctx.confirm) return 'confirm';
   // The tab the call works in needs a live WebView: a sleeping tab's (or a page opened from the new tab page) would
   // have to be created. Page tools on the new tab page only answer that no page is loaded. A closed agent's tab: the
@@ -364,7 +374,7 @@ async function executeUnredacted(name: string, input: Record<string, unknown>, c
   const target = actionTarget(spec, input, ctx);
   const host = target ? siteKey(target.url) : null;
   const level = host && ctx.sites ? ctx.sites.levelFor(host) : 'default';
-  const decision = decide(policyName(name, input), host, level, ctx.confirm ? confirmsByDefault(ctx) : false);
+  const decision = decisionFor(name, input, host, level, ctx);
 
   const record = (result: ToolOutput): ToolOutput => {
     const incognito = !!(ctx.privacy?.touchedIncognito || target?.tab?.incognito || fromTab?.incognito);

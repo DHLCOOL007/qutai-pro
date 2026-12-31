@@ -67,6 +67,13 @@ import { TasksScreen } from './TasksScreen';
 import type { SavedTask } from '../storage/savedTasks';
 import { FilterListsScreen } from './FilterListsScreen';
 import { siteRules } from '../storage/siteRules';
+import {
+  loadCachedWatcher,
+  subscribeWatcherStatus,
+  syncRemoteWatcher,
+  validateWatcherScript,
+  watcherSyncStatus,
+} from '../agent/watcher/remoteWatcher';
 import { dialog, DialogHost } from './Dialog';
 import { KeyboardAwareScrollView } from './KeyboardAware';
 import { isIosAppOnMac, stripDevice } from '../device/macDevice';
@@ -445,6 +452,38 @@ function SettingsPages({
                 />
               </GroupItem>
             </SettingsSection>
+            <SettingsSection title={t('settings.remoteWatcherSection')}>
+              <GroupItem>
+                <TextSettingField
+                  label={t('settings.remoteWatcherUrl')}
+                  hint={t('settings.remoteWatcherUrlHint')}
+                  value={settings.remoteWatcherUrl}
+                  onSave={(remoteWatcherUrl) => set({ remoteWatcherUrl })}
+                />
+              </GroupItem>
+              <GroupSwitch
+                title={t('settings.remoteWatcherAutoSync')}
+                hint={t('settings.remoteWatcherAutoSyncHint')}
+                value={settings.remoteWatcherAutoSync}
+                onChange={(remoteWatcherAutoSync) => set({ remoteWatcherAutoSync })}
+              />
+              <GroupItem>
+                <RemoteWatcherSyncRow url={settings.remoteWatcherUrl} />
+              </GroupItem>
+              <GroupItem>
+                <TextSettingField
+                  key={settings.remoteWatcherCustomJs ? 'custom' : 'empty'}
+                  label={t('settings.remoteWatcherCustomJs')}
+                  hint={t('settings.remoteWatcherCustomJsHint')}
+                  value={settings.remoteWatcherCustomJs}
+                  multiline
+                  onSave={(remoteWatcherCustomJs) => set({ remoteWatcherCustomJs })}
+                />
+                {!!settings.remoteWatcherCustomJs && (
+                  <Button label={t('settings.remoteWatcherReset')} onPress={() => set({ remoteWatcherCustomJs: '' })} />
+                )}
+              </GroupItem>
+            </SettingsSection>
             <SettingsSection title={t('settings.memorySection')}>
               <GroupSwitch
                 title={t('settings.memoryEnabled')}
@@ -492,6 +531,14 @@ function SettingsPages({
                 value={settings.confirmActions}
                 onChange={(confirmActions) => set({ confirmActions })}
               />
+              <GroupItem>
+                <TextSettingField
+                  label={t('settings.autoApproveDomains')}
+                  hint={t('settings.autoApproveDomainsHint')}
+                  value={settings.autoApproveDomains}
+                  onSave={(autoApproveDomains) => set({ autoApproveDomains })}
+                />
+              </GroupItem>
               <GroupSwitch
                 title={t('settings.payments')}
                 hint={t('settings.paymentsHint')}
@@ -1093,6 +1140,88 @@ function RadioRow({ label, selected, onPress }: { label: string; selected: boole
 const INSTRUCTION_EXAMPLES = ['settings.customExample2'] as const;
 
 /** A persisted numeric setting (Max Steps, Keep Last Screenshots): saved clamped on end-editing/unmount. */
+/** A plain text setting saved on end-editing/unmount (Remote Watcher URL, Custom JS, trusted domains). */
+function TextSettingField({
+  label,
+  hint,
+  value,
+  multiline,
+  onSave,
+}: {
+  label: string;
+  hint: string;
+  value: string;
+  multiline?: boolean;
+  onSave: (text: string) => void;
+}) {
+  const styles = useStyles();
+  const palette = usePalette();
+  const [text, setText] = useState(value);
+  const latest = useRef({ text, value, onSave });
+  useEffect(() => {
+    latest.current = { text, value, onSave };
+  });
+  const save = (next = text) => {
+    if (next !== value) onSave(next);
+  };
+  useEffect(
+    () => () => {
+      const { text: last, value: saved, onSave: store } = latest.current;
+      if (last !== saved) store(last);
+    },
+    [],
+  );
+  const invalid = multiline && text.trim() !== '' && !validateWatcherScript(text).ok;
+  return (
+    <>
+      <Text style={styles.itemLabel}>{label}</Text>
+      <Text style={styles.hint}>{hint}</Text>
+      <TextInput
+        style={multiline ? styles.customInput : styles.numericInput}
+        value={text}
+        onChangeText={setText}
+        onEndEditing={() => save()}
+        placeholderTextColor={palette.textSecondary}
+        autoCapitalize="none"
+        autoCorrect={false}
+        multiline={multiline}
+        textAlignVertical={multiline ? 'top' : undefined}
+        accessibilityLabel={label}
+      />
+      {invalid && <Text style={styles.hint}>{t('settings.remoteWatcherCustomJsInvalid')}</Text>}
+    </>
+  );
+}
+
+/** "Sync Watcher Now" with last-synced timestamp / byte size / error (agent/watcher/remoteWatcher.ts). */
+function RemoteWatcherSyncRow({ url }: { url: string }) {
+  const styles = useStyles();
+  useSyncExternalStore(subscribeWatcherStatus, watcherSyncStatus, watcherSyncStatus);
+  const status = watcherSyncStatus();
+  useEffect(() => {
+    void loadCachedWatcher();
+  }, []);
+  return (
+    <>
+      <Button
+        label={t('settings.remoteWatcherSyncNow')}
+        onPress={() => void syncRemoteWatcher(url)}
+        disabled={status.syncing}
+      />
+      <Text style={styles.hint}>
+        {status.error
+          ? t('settings.remoteWatcherSyncError', { error: status.error })
+          : status.syncedAt
+            ? t('settings.remoteWatcherSynced', {
+                date: new Date(status.syncedAt).toLocaleString(),
+                bytes: status.bytes,
+              })
+            : t('settings.remoteWatcherNeverSynced')}
+      </Text>
+    </>
+  );
+}
+
 function NumericSettingField({
   label,
   hint,
@@ -1118,16 +1247,16 @@ function NumericSettingField({
     latest.current = { text, value, onSave, clamp };
   });
   const save = (raw = text) => {
-    const parsed = Number(raw.replace(/[^0-9]/g, ''));
-    const next = clamp(parsed || value);
+    const digits = raw.replace(/[^0-9]/g, '');
+    const next = clamp(digits === '' ? value : Number(digits));
     setText(String(next));
     if (next !== value) onSave(next);
   };
   useEffect(
     () => () => {
       const { text: last, value: saved, onSave: store, clamp: clampFn } = latest.current;
-      const parsed = Number(last.replace(/[^0-9]/g, ''));
-      const next = clampFn(parsed || saved);
+      const digits = last.replace(/[^0-9]/g, '');
+      const next = clampFn(digits === '' ? saved : Number(digits));
       if (next !== saved) store(next);
     },
     [],

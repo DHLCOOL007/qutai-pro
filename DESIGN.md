@@ -19,6 +19,7 @@ Last updated: 2027-01-01
 Newest first, one line per change to the design. What happened before 19 Nov 2026 is in
 [docs/design/history.md](docs/design/history.md).
 
+- **2027-01-01:** Qutai Pro final upgrade: limitless mode (Max Steps 0=unlimited, wait/watch 3600s, memory/history ceilings lifted), multi-key auto-rotation on 429/503/500, hot-swappable remote `watch_chart_signal.js` with TradingView EMA/position fixes and auto-expand, untrusted-wrapper exemption for sanitized telemetry, Auto-Approve Trusted Domains (`PERF-4`, `TOOL-35`, `TOOL-36`, `AI-38`; owner-requested).
 - **2027-01-01:** Qutai Pro fork: own-key Max Steps setting (default 5000), Keep Last Screenshots pruning (default 2), `wait` cap 300s, `watch_chart_signal` in-page TradingView watcher, free-sideload iOS identity/entitlements (`PERF-4`, `TOOL-35`; owner-requested).
 - **2026-12-29:** Android: a long press on a draggable image or link opens the menu again; the WebView cancels the touch for a drag just before its own long-press event, and that cancelled press is now remembered for a moment (`TABS-41`; owner's report, cause confirmed on the emulator).
 - **2026-12-08:** Light theme: the new tab page's aurora is drawn in saturated blue, teal and violet; the pale tints looked grey on the light background (`UI-113`; owner chose from three palettes).

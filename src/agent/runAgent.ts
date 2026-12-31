@@ -45,8 +45,8 @@ import { cutText } from '../utils/wellFormed';
 import { randomBase36 } from '../utils/ids';
 import { untilStopped } from '../utils/sleep';
 
-/** Own-key step cap default; Settings › Assistant › Max Steps overrides it (10..20000). */
-const MAX_STEPS = 5000;
+/** Own-key step cap default: 0 = UNLIMITED; Settings › Assistant › Max Steps overrides it (0, or 10..20000). */
+const MAX_STEPS = 0;
 // The prompt parts live in systemPrompt.ts (exported to the agent profile for Qutai Credits); re-exported here for
 // the screens that show them.
 export { LAST_STEP_PROMPT, RESEARCH_PROMPT, WEB_SEARCH_PROMPT };
@@ -233,13 +233,14 @@ async function runSteps(opts: AgentOptions, meter: ReturnType<typeof createAnswe
 
   const serverSteps = opts.research ? opts.serverLimits?.maxResearchSteps : opts.serverLimits?.maxSteps;
   const maxSteps = serverSteps ?? opts.maxSteps ?? (opts.research ? MAX_RESEARCH_STEPS : MAX_STEPS);
+  const unlimited = maxSteps === 0;
   // Qutai Credits: the continuation of the answer that paused in the last step, sent with this one.
   let continuation: RelayPause | null = null;
   const pauseEnds = () => {
     flushSources();
     onEvent({ type: 'info', icon: 'pause', text: t('credits.pauseStopped') });
   };
-  for (let step = 0; step < maxSteps; step++) {
+  for (let step = 0; unlimited || step < maxSteps; step++) {
     await pauseWhileBackgrounded();
     if (signal.aborted) return;
     // The continuation ran out while the task waited (in the background, for the user): it can't go on.
@@ -261,7 +262,7 @@ async function runSteps(opts: AgentOptions, meter: ReturnType<typeof createAnswe
       whileRequestInFlight(holdKey, () => provider.call({
         apiKey: opts.apiKey,
         model: opts.model,
-        system: prompt.text + (step === maxSteps - 1 ? LAST_STEP_PROMPT : ''),
+        system: prompt.text + (!unlimited && step === maxSteps - 1 ? LAST_STEP_PROMPT : ''),
         tools: opts.memory ? [...TOOLS, ...MEMORY_TOOLS] : TOOLS,
         webSearch: !!opts.webSearch,
         research: opts.research,

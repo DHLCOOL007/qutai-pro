@@ -11,9 +11,9 @@ export const KEEP_FULL_RESULTS = 2;
  * KEEP_FULL_RESULTS and KEEP_FULL_RESULTS + COMPACT_BATCH - 1 results are sent in full.
  */
 export const COMPACT_BATCH = 2;
-/** Default screenshots kept in a request; the Keep Last Screenshots setting overrides it (1..10). */
+/** Default screenshots kept in a request; the Keep Last Screenshots setting overrides it (0..20). */
 export const KEEP_IMAGES = 2;
-const SCREENSHOT_REMOVED = '\n[previous screenshot pruned to save context]';
+const SCREENSHOT_REMOVED = '\n[previous screenshot pruned]';
 /** Results longer than this (in characters) are the ones compacted. */
 export const COMPACT_THRESHOLD = 1500;
 
@@ -140,8 +140,10 @@ export function compactHistory(turns: Turn[], maxImages?: number, batch = COMPAC
  *    the same request. A cut is only ever before a user message: a tool call never loses its result.
  * The first message kept says that earlier ones were left out.
  */
-export const MAX_HISTORY_CHARS = 300_000;
-export const TRIMMED_HISTORY_CHARS = 150_000;
+// Limitless mode: effectively no local history ceiling (provider context is the real limit;
+// screenshot pruning still bounds image payloads). Kept finite so size math stays crash-safe.
+export const MAX_HISTORY_CHARS = 100_000_000;
+export const TRIMMED_HISTORY_CHARS = 50_000_000;
 export const OLD_RESULT_CHARS = 200;
 /** What an image counts for (a screenshot is about 1,500 tokens, about 6,000 characters of text). */
 export const IMAGE_CHARS = 6_000;

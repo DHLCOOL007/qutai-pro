@@ -5,6 +5,7 @@ import { detectCloudflareApi } from '../ai/cloudflare';
 import { BaseUrlError, normalizeBaseUrl } from '../ai/customEndpoint';
 import { cleanCustomHeaders, CustomHeader, HeaderError, headerProblems, MAX_CUSTOM_HEADERS } from '../ai/customHeaders';
 import { Check, fetchCustomModels, testCustomEndpoint } from '../ai/customTest';
+import { firstApiKey } from '../ai/keyRotation';
 import type { MessageKey } from '../i18n';
 import { t } from '../i18n';
 import type { Settings } from '../storage/settings';
@@ -78,7 +79,7 @@ export function CustomEndpointFields({ value, onChange }: { value: Value; onChan
   const palette = usePalette();
   const url = normalizeBaseUrl(value.customBaseUrl, { allowCleartext: ALLOW_CLEARTEXT });
   const typed = value.customBaseUrl.trim().length > 0;
-  const apiKey = value.apiKeys.custom;
+  const apiKey = value.apiKeys.custom; // may hold several keys; test/models use the first, requests rotate
   const model = value.models.custom;
   const [models, setModels] = useState<string[] | null>(null);
   const [modelsError, setModelsError] = useState('');
@@ -96,7 +97,7 @@ export function CustomEndpointFields({ value, onChange }: { value: Value; onChan
 
   const set = (patch: Partial<Value>) => onChange({ ...value, ...patch });
   const headers = value.customHeaders;
-  const headerErrors = headerProblems(headers, apiKey);
+  const headerErrors = headerProblems(headers, firstApiKey(apiKey));
   // Blank rows dropped; a row with a problem is left out when sending (customHeaders.ts).
   const sentHeaders = cleanCustomHeaders(headers);
   const setHeader = (i: number, patch: Partial<CustomHeader>) =>
@@ -108,7 +109,7 @@ export function CustomEndpointFields({ value, onChange }: { value: Value; onChan
     setBusy('models');
     setModelsError('');
     try {
-      const result = await fetchCustomModels(url.url, apiKey, sentHeaders, controller.current.signal);
+      const result = await fetchCustomModels(url.url, firstApiKey(apiKey), sentHeaders, controller.current.signal);
       if (Array.isArray(result)) setModels(result);
       else setModelsError(result.error);
     } catch {
@@ -126,7 +127,7 @@ export function CustomEndpointFields({ value, onChange }: { value: Value; onChan
     try {
       const result = await testCustomEndpoint(
         url.url,
-        apiKey,
+        firstApiKey(apiKey),
         sentHeaders,
         model.trim(),
         controller.current.signal,
@@ -225,7 +226,7 @@ export function CustomEndpointFields({ value, onChange }: { value: Value; onChan
         autoCorrect={false}
         secureTextEntry
       />
-      <Text style={styles.hint}>{t('settings.keyHint')}</Text>
+      <Text style={styles.hint}>{t('settings.keyHint')} {t('settings.multiKeyHint')}</Text>
 
       <Text style={styles.label}>{t('custom.headers')}</Text>
       <Text style={styles.hint}>{t('custom.headersHint')}</Text>

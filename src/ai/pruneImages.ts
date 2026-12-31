@@ -1,7 +1,7 @@
 import type { Turn } from './types';
 
 /** The text that replaces a pruned screenshot/image block in an outgoing request. */
-export const PRUNED_SCREENSHOT_NOTE = '[previous screenshot pruned to save context]';
+export const PRUNED_SCREENSHOT_NOTE = '[previous screenshot pruned]';
 
 /**
  * Rolling screenshot pruning for every provider request (Gemini/OpenAI/Anthropic/OpenRouter/Custom/Qutai Credits):

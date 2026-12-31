@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { Linking, Pressable, Text, TextInput, View } from 'react-native';
 import { normalizeBaseUrl } from '../ai/customEndpoint';
 import { getProvider, isConfigured, PROVIDER_ORDER } from '../ai/providers';
+import { keyRotationVersion, keyStatus, subscribeKeyRotation } from '../ai/keyRotation';
 import type { ProviderId } from '../ai/types';
 import { t } from '../i18n';
 import type { Settings } from '../storage/settings';
@@ -80,6 +81,8 @@ export function AiProviderFields({
   const inCatalog = provider.catalog ? catalog?.models.find((m) => m.id === model) : undefined;
   const isCustomModel = !provider.models.some((m) => m.id === model) && !inCatalog;
   const setApiKey = (key: string) => onChange({ ...value, apiKeys: { ...value.apiKeys, [value.provider]: key } });
+  useSyncExternalStore(subscribeKeyRotation, keyRotationVersion, keyRotationVersion);
+  const keys = keyStatus(value.provider, value.apiKeys[value.provider]);
   const setModel = (id: string) => onChange({ ...value, models: { ...value.models, [value.provider]: id } });
   // Followed so the dot on "Qutai Credits" appears as soon as it can be used.
   useCreditsConsent();
@@ -143,7 +146,8 @@ export function AiProviderFields({
             secureTextEntry
           />
           <Text style={styles.hint}>
-            {t('settings.keyHint')}{' '}
+            {t('settings.keyHint')} {t('settings.multiKeyHint')}{' '}
+            {keys ? `${t('settings.keyRotationBadge', { index: keys.index, total: keys.total })} ` : ''}
             <Text style={styles.link} onPress={() => Linking.openURL(provider.keyUrl)}>
               {t('settings.getKey')}
             </Text>

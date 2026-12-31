@@ -129,6 +129,8 @@ export type BackupSettings = Partial<{
   /** Missing in backups made before these settings existed (left as it is on restore). */
   maxSteps: number;
   keepLastScreenshots: number;
+  remoteWatcherUrl: string;
+  remoteWatcherAutoSync: boolean;
   /**
    * True in backups made after the retired example lines were taken out on the phone (agent/retiredInstructions.ts);
    * without it, restoring removes them from customInstructions as the phone did.
@@ -245,7 +247,7 @@ const LIMITS = {
   chatTurns: 2000,
   chatText: 200_000,
   activity: 5000,
-  apiKey: 500,
+  apiKey: 10_000, // several keys, comma/newline-separated (multi-key rotation)
 };
 
 // ---------- Small validators: each returns the clean value or undefined ----------
@@ -490,6 +492,7 @@ export const BOOLEAN_SETTINGS = [
   'showCost',
   'showActionMarker',
   'customImages',
+  'remoteWatcherAutoSync',
 ] as const;
 
 function parseSettings(v: unknown): BackupSettings | undefined {
@@ -519,6 +522,8 @@ function parseSettings(v: unknown): BackupSettings | undefined {
   if (typeof v.maxSteps === 'number' && Number.isFinite(v.maxSteps)) out.maxSteps = v.maxSteps;
   if (typeof v.keepLastScreenshots === 'number' && Number.isFinite(v.keepLastScreenshots))
     out.keepLastScreenshots = v.keepLastScreenshots;
+  if (typeof v.remoteWatcherUrl === 'string' && /^https:\/\/[^\s]{1,2000}$/.test(v.remoteWatcherUrl))
+    out.remoteWatcherUrl = v.remoteWatcherUrl;
   const theme = oneOf(v.theme, ['system', 'light', 'dark'] as const);
   if (theme) out.theme = theme;
   const position = oneOf(v.addressBarPosition, ['top', 'bottom'] as const);
@@ -546,8 +551,8 @@ function parseApiKeys(v: unknown): BackupPayload['apiKeys'] {
   const out: Partial<Record<ProviderId, string>> = {};
   for (const p of PROVIDER_IDS) {
     const key = v[p];
-    // Keys are printable ASCII without spaces.
-    if (typeof key === 'string' && key.length <= LIMITS.apiKey && /^[\x21-\x7e]+$/.test(key)) out[p] = key;
+    // Keys are printable ASCII; several may be comma/newline-separated (multi-key rotation).
+    if (typeof key === 'string' && key.length <= LIMITS.apiKey && /^[\x21-\x7e\s]+$/.test(key)) out[p] = key;
   }
   return Object.keys(out).length ? out : undefined;
 }

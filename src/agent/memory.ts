@@ -56,7 +56,8 @@ export interface MemoryStore {
 
 export const MAX_MEMORY_CHARS = 300;
 export const MAX_MEMORIES = 100;
-const PROMPT_BUDGET_CHARS = 8000;
+// Limitless mode: effectively no local memory-prompt ceiling (server maxMemoryChars still applies on Qutai Credits).
+const PROMPT_BUDGET_CHARS = 10_000_000;
 
 function luhnValid(digits: string): boolean {
   let sum = 0;

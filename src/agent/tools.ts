@@ -890,11 +890,11 @@ export const TOOLS: ToolDefinition[] = [
   {
     name: 'wait',
     description:
-      'Wait for the page to update (e.g. after an action that loads content). One call may wait up to 300 seconds; ' +
+      'Wait for the page to update (e.g. after an action that loads content). One call may wait up to 3600 seconds; ' +
       'for watching a live chart signal use watch_chart_signal instead of waiting and re-reading.',
     input_schema: {
       type: 'object',
-      properties: { seconds: { type: 'number', description: 'Seconds to wait, max 300' } },
+      properties: { seconds: { type: 'number', description: 'Seconds to wait, max 3600' } },
       required: ['seconds'],
     },
   },
@@ -904,7 +904,7 @@ export const TOOLS: ToolDefinition[] = [
       'Watch a TradingView chart in the current tab from inside the page, polling its DOM locally (default every ' +
       '1 second) at zero token cost while waiting, and return the exact second the condition triggers. Reads the ' +
       'chart legend OHLC, the MA ribbon EMA 9 / EMA 21 values, and the Paper Trading panel (position FLAT/OPEN/' +
-      'UNKNOWN and paper equity). mode "entry" (default) returns when the position is FLAT and the signal is LONG ' +
+      'COLLAPSED/UNKNOWN and paper equity; a collapsed panel is auto-expanded). mode "entry" (default) returns when the position is FLAT and the signal is LONG ' +
       '(ema9 > ema21, close > ema9, close > open) or SHORT (ema9 < ema21, close < ema9, close < open). ' +
       'mode "exit_or_flat" returns the second the position is FLAT. mode "snapshot" returns the current values ' +
       'immediately. On timeout it returns {triggered:false, reason:"timeout", ...latestSnapshot} — call it again ' +
@@ -917,7 +917,7 @@ export const TOOLS: ToolDefinition[] = [
           enum: ['entry', 'exit_or_flat', 'snapshot'],
           description: 'What to wait for (default "entry")',
         },
-        timeoutSeconds: { type: 'number', description: 'Seconds to watch before returning a timeout snapshot (default 120, min 5, max 600)' },
+        timeoutSeconds: { type: 'number', description: 'Seconds to watch before returning a timeout snapshot (default 120, min 5, max 3600)' },
         pollMs: { type: 'number', description: 'In-page poll interval in milliseconds (default 1000, min 500, max 5000)' },
       },
     },

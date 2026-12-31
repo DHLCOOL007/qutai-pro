@@ -59,16 +59,17 @@ function assertPaired(turns: Turn[]) {
   }
 }
 
-test('a very long conversation: the request is bounded, starts at a message with a note, keeps every pair', () => {
+test('a very long conversation: limitless mode sends it whole, keeps every pair', () => {
   const turns = longConversation(400);
   exchange(turns, 400);
   const full = size(compactHistory(turns));
   const sent = requestHistory(turns);
-  assert.ok(full > 3 * MAX_HISTORY_CHARS, `the synthetic conversation is long (${full})`);
+  assert.ok(full > 1_000_000, `the synthetic conversation is long (${full})`);
+  assert.ok(MAX_HISTORY_CHARS >= 100_000_000, 'local history ceiling effectively removed');
   const lastUser = sent.findLastIndex((t) => t.role === 'user');
-  assert.ok(size(sent.slice(0, lastUser)) <= MAX_HISTORY_CHARS, 'earlier part within the limit');
   assert.equal(sent[0].role, 'user');
-  assert.ok(sent[0].role === 'user' && sent[0].text.startsWith(LEFT_OUT_NOTE));
+  assert.ok(sent[0].role === 'user' && sent[0].text.startsWith('Message 0:'), 'nothing left out');
+  assert.ok(!(sent[0].role === 'user' && sent[0].text.startsWith(LEFT_OUT_NOTE)));
   assertPaired(sent);
   // The current message and its task are sent whole (as compacted).
   const compacted = compactHistory(turns);
@@ -77,7 +78,7 @@ test('a very long conversation: the request is bounded, starts at a message with
   // The same history always gives the same request.
   assert.deepEqual(requestHistory(turns), sent);
   // At most one image is sent (the newest screenshot).
-  assert.equal(sent.flatMap((t) => (t.role === 'tool_results' ? t.results.flatMap((r) => r.images ?? []) : [])).length, 1); // bounded history: earlier screenshots are shortened away, the current task's stays
+  assert.equal(sent.flatMap((t) => (t.role === 'tool_results' ? t.results.flatMap((r) => r.images ?? []) : [])).length, 2); // screenshot pruning keeps the newest 2
 });
 
 test('a short conversation is sent exactly as before', () => {
