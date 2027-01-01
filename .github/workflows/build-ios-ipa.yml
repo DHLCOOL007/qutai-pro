@@ -77,7 +77,7 @@ jobs:
             if grep -E "$PAID" "$f"; then echo "ERROR: paid entitlement survived in $f"; exit 1; fi
           done
           if [ "$FOUND" = 0 ]; then echo "ERROR: no .entitlements generated"; exit 1; fi
-          grep -q 'PRODUCT_BUNDLE_IDENTIFIER = "com.dhl.qutai.pro"' ios/*.xcodeproj/project.pbxproj
+          grep -qE 'PRODUCT_BUNDLE_IDENTIFIER = "?com\.dhl\.qutai\.pro"?;' ios/*.xcodeproj/project.pbxproj
           echo "entitlements + bundle ID OK"
 
       - name: CocoaPods install
