@@ -82,8 +82,8 @@ enum AgentRuntime {
         completion(nil, AgentWebViewErrorCode.runtimeUnavailable)
         return
       }
-      webView.evaluateJavaScript(source, in: nil, in: world) { _, installError in
-        if installError != nil {
+      webView.evaluateJavaScript(source, in: nil, in: world) { installResult in
+        if case .failure = installResult {
           completion(nil, AgentWebViewErrorCode.runtimeUnavailable)
           return
         }

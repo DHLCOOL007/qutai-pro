@@ -40,7 +40,7 @@ function command(suite, name) {
   const files = filesOf(suite);
   // With no files node would look for tests everywhere; a glob that matches nothing is a mistake in suites.mjs.
   if (!files.length) throw new Error(`Suite "${name}" matches no test file (suites.mjs).`);
-  return [...loader, '--test', ...cover, ...(suite.forceExit ? ['--test-force-exit'] : []), ...files];
+  return [...loader, '--test', '--test-reporter=spec', ...cover, ...(suite.forceExit ? ['--test-force-exit'] : []), ...files];
 }
 
 function run(name) {

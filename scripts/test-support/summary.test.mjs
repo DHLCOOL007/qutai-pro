@@ -43,6 +43,13 @@ test('missing summary falls back to top-level lines, subtests excluded', () => {
   assert.deepEqual(parsed, { tests: 2, pass: 1, fail: 1, skipped: 0, todo: 0, source: 'lines' });
 });
 
+test('TAP summary (Node 22 in CI) is counted exactly', () => {
+  const out = 'TAP version 13\nok 1 - a\nok 2 - b\n1..2\n# tests 2\n# suites 0\n# pass 2\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n';
+  assert.deepEqual(parseTestSummary(out), {
+    tests: 2, pass: 2, fail: 0, skipped: 0, todo: 0, source: 'summary',
+  });
+});
+
 test('empty output counts zero', () => {
   assert.deepEqual(parseTestSummary(''), {
     tests: 0, pass: 0, fail: 0, skipped: 0, todo: 0, source: 'lines',
