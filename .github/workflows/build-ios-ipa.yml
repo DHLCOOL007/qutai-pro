@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-26  # pinned (Phase 1): Expo SDK 58 / RN 0.88 ExpoModulesJSI needs Swift tools 6.2 = Xcode 26; macos-15 defaults to Xcode 16.4 and fails package resolution; macos-latest floats
+    runs-on: macos-latest  # macos-26 pool capacity-starved (run 53122929467, 2x15m no runner); Xcode 26+ assert below guards Swift tools 6.2 requirement
     timeout-minutes: 120
     env:
       EXPO_PUBLIC_PRO_MODE: "off"
