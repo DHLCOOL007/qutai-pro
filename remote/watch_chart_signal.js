@@ -20,7 +20,9 @@
  * debug { maLeafTexts (<=260 chars), bottomSample (<=180 chars) } is present ONLY when
  * ema9/ema21 is null or positionState is COLLAPSED/UNKNOWN, or a DOM order attempt failed.
  *
- * Autonomous workspace manager + DOM executor: prepareWorkspace() frames the chart
+ * In-Browser Autonomous Scalping Engine: CONFIG-driven multi-trade autopilot in entry
+ * mode (TP/SL/trailing/time exits, risk circuit breakers, persistent session state,
+ * overlap guard), prepareWorkspace() frames the chart
  * (dismiss clutter, expand Paper Trading/Positions, Auto-scale ON, scroll to realtime),
  * mode 'entry' clicks the exact top-left BUY/SELL DOM button on a FLAT paper account
  * (20s cooldown, order-panel submission only for Market + Paper Trading), and a
@@ -465,6 +467,9 @@
       paperEquity: paperEquity,
       collapsed: collapsed,
       bottomSample: bottomSample,
+      accountMargin: accountMargin,
+      unrealizedPnl: unrealizedPnl,
+      marginBuffer: marginBuffer,
     };
   }
 
@@ -509,40 +514,30 @@
     return false;
   }
 
-  /* ---------- Screenshot HUD overlay (never blocks clicks) ---------- */
-  function fmtHudNum(v) {
-    return v === null || v === undefined || !isFinite(v) ? '--' : String(Math.round(v * 100) / 100);
-  }
-  function updateHud(snap, bracketOk) {
-    try {
-      var d = doc();
-      if (!d || !d.createElement || !d.body || !d.body.appendChild) return null;
-      var hud = d.getElementById ? d.getElementById(HUD_ID) : null;
-      if (!hud) {
-        hud = d.createElement('div');
-        hud.id = HUD_ID;
-        hud.setAttribute && hud.setAttribute('aria-hidden', 'true');
-        d.body.appendChild(hud);
-      }
-      var pos = snap && snap.positionState ? snap.positionState : 'UNKNOWN';
-      var sig = snap && snap.signal ? snap.signal : 'WAIT';
-      var color = pos === 'OPEN' ? '#7CFC9A' : sig === 'WAIT' ? '#FFC857' : '#FFFFFF';
-      hud.style.cssText =
-        'position:fixed;top:52px;right:12px;z-index:2147483640;pointer-events:none;' +
-        'background:rgba(10,12,16,0.82);color:' + color + ';font:600 12px/1.45 -apple-system,Helvetica,Arial,sans-serif;' +
-        'padding:6px 10px;border-radius:999px;max-width:240px;white-space:pre-line;overflow:hidden;' +
-        'box-shadow:0 2px 10px rgba(0,0,0,0.35);text-align:center;';
-      hud.textContent =
-        'AUTO-DOM | POS: ' + pos + ' | SIG: ' + sig + '\n' +
-        'E9: ' + fmtHudNum(snap && snap.ema9) + ' E21: ' + fmtHudNum(snap && snap.ema21) +
-        ' | LAST: ' + fmtHudNum(snap && snap.c) + ' | BRK: ' + (bracketOk ? 'OK' : 'NONE');
-      return hud;
-    } catch (e) {
-      return null;
-    }
-  }
+  /* ================= Autonomous scalping engine ================= */
+  var CONFIG = {
+    TP_PCT: 0.18,
+    SL_PCT: 0.12,
+    TRAIL_ARM_PCT: 0.11,
+    TRAIL_OFFSET_PCT: 0.06,
+    MAX_HOLD_SEC: 1200,
+    MIN_EMA_SPREAD_PCT: 0.005,
+    MAX_CHASE_PCT: 0.25,
+    COOLDOWN_AFTER_WIN_SEC: 10,
+    COOLDOWN_AFTER_LOSS_SEC: 25,
+    MAX_CONSECUTIVE_LOSSES: 4,
+    MAX_SESSION_LOSS_USD: 25,
+    MAX_BAD_READ_TICKS: 15,
+    STALE_FEED_SEC: 180,
+  };
 
-  /* ---------- Realistic DOM click ---------- */
+  function clickEl(el) {
+    if (!el) return false;
+    try { el.click(); return true; } catch (e) { return false; }
+  }
+  function delay(ms) {
+    return new Promise(function (resolve) { setTimeout(resolve, ms); });
+  }
   function realisticClick(el) {
     if (!el) return false;
     var types = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'];
@@ -569,16 +564,11 @@
   function dispatchEscape() {
     try {
       var d = doc();
-      if (!d || !d.dispatchEvent) return false;
-      var ev = null;
-      try { ev = new global.KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }); } catch (e) {}
-      if (!ev) return false;
-      d.dispatchEvent(ev);
-      try { d.dispatchEvent(new global.KeyboardEvent('keyup', { key: 'Escape', code: 'Escape', bubbles: true })); } catch (e2) {}
+      if (!d || !d.dispatchEvent || !global.KeyboardEvent) return false;
+      d.dispatchEvent(new global.KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }));
+      try { d.dispatchEvent(new global.KeyboardEvent('keyup', { key: 'Escape', code: 'Escape', bubbles: true })); } catch (e) {}
       return true;
-    } catch (e) {
-      return false;
-    }
+    } catch (e) { return false; }
   }
   function ancestorInfo(el, levels) {
     var parts = [];
@@ -592,25 +582,98 @@
     }
     return parts.join(' ');
   }
+  function session() {
+    if (!global.__qutaiSession || typeof global.__qutaiSession !== 'object') {
+      global.__qutaiSession = {
+        startEquity: null, trades: 0, wins: 0, losses: 0, consecutiveLosses: 0,
+        sessionPnlUsd: 0, peakPnlPct: 0, entryTs: null, entrySide: null, entryPrice: null,
+        entryEquity: null, lastCloseTs: null, lastOutcome: null, lastPrice: null,
+        lastPriceChangeTs: null, lastAction: 'INIT', lastPnlPct: null, stoppedReason: null,
+      };
+    }
+    return global.__qutaiSession;
+  }
+  function equityNum(snap) {
+    return snap && snap.paperEquity ? parseNum(String(snap.paperEquity).replace(/[$€£]/g, '')) : null;
+  }
 
-  /* ---------- Autonomous workspace framing ---------- */
+  /* ---------- HUD heartbeat (pointer-events:none, excluded from parsers) ---------- */
+  function fmtSigned(v, digits) {
+    if (v === null || v === undefined || !isFinite(v)) return '--';
+    return (v >= 0 ? '+' : '') + v.toFixed(digits === undefined ? 2 : digits);
+  }
+  function clockStr(ts) {
+    var d = new Date(ts || Date.now());
+    function p(n) { return (n < 10 ? '0' : '') + n; }
+    return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+  }
+  function updateHud(snap, state) {
+    try {
+      var d = doc();
+      if (!d || !d.createElement || !d.body || !d.body.appendChild) return null;
+      var hud = d.getElementById ? d.getElementById(HUD_ID) : null;
+      if (!hud) {
+        hud = d.createElement('div');
+        hud.id = HUD_ID;
+        if (hud.setAttribute) hud.setAttribute('aria-hidden', 'true');
+        d.body.appendChild(hud);
+      }
+      var s = session();
+      var pos = snap && snap.positionState ? snap.positionState : 'UNKNOWN';
+      var line1;
+      var color = '#FFFFFF';
+      if (s.stoppedReason) {
+        line1 = '[' + clockStr() + '] STOPPED: ' + s.stoppedReason;
+        color = '#FF7A7A';
+      } else if (pos === 'OPEN') {
+        line1 = '[' + clockStr() + '] OPEN ' + (s.entrySide || '') + ' ' + fmtSigned(state && state.pnlPct) + '% | PEAK ' + fmtSigned(s.peakPnlPct) + '%';
+        color = state && state.pnlPct !== null && state.pnlPct < 0 ? '#FFC857' : '#7CFC9A';
+      } else {
+        line1 = '[' + clockStr() + '] SCANNING | ' + pos + ' | W:' + s.wins + ' L:' + s.losses +
+          ' ($' + fmtSigned(s.sessionPnlUsd) + ')';
+        color = snap && snap.signal && snap.signal !== 'WAIT' ? '#7CFC9A' : '#FFC857';
+      }
+      var brk = state && state.hasNativeBrackets ? 'OK' : pos === 'OPEN' ? 'AUTO' : 'NONE';
+      var tail = s.lastAction || 'SCAN';
+      if (state && state.cooldownSec > 0) tail = 'COOLDOWN ' + Math.ceil(state.cooldownSec) + 's';
+      if (s.stoppedReason) tail = 'STOPPED: ' + s.stoppedReason;
+      var line2 =
+        'E9:' + (snap && snap.ema9 !== null && snap.ema9 !== undefined ? Math.round(snap.ema9) : '--') +
+        ' E21:' + (snap && snap.ema21 !== null && snap.ema21 !== undefined ? Math.round(snap.ema21) : '--') +
+        ' | BRK:' + brk + ' | LAST: ' + tail;
+      hud.style.cssText =
+        'position:fixed;top:52px;right:12px;z-index:2147483640;pointer-events:none;' +
+        'background:rgba(10,12,16,0.85);color:' + color + ';font:600 12px/1.45 -apple-system,Helvetica,Arial,sans-serif;' +
+        'padding:6px 10px;border-radius:12px;max-width:280px;white-space:pre-line;overflow:hidden;' +
+        'box-shadow:0 2px 10px rgba(0,0,0,0.35);text-align:center;';
+      hud.textContent = line1 + '\n' + line2;
+      return hud;
+    } catch (e) { return null; }
+  }
+
+  /* ---------- Workspace maintenance (never collapses open paper panel) ---------- */
+  function paperPanelOpen() {
+    var nodes = textNodesIn(null);
+    for (var i = 0; i < nodes.length; i++) {
+      var t = nodes[i].text;
+      if (!/^(positions|account margin|unrealized pnl|close all positions)\b/i.test(t)) continue;
+      var r = nodes[i].parent ? rectOf(nodes[i].parent) : { height: 0, top: 0 };
+      if (r.height > 0 && inLower(nodes[i].parent, 0.4)) return true;
+    }
+    return false;
+  }
   function dismissClutter() {
     var acted = false;
-    // Selected indicator toolbar (e.g. VWAP Session highlighted): Escape clears it.
     var els = all(null, 'div, span, button');
     for (var i = 0; i < els.length; i++) {
       var el = els[i];
       if (!visible(el) || !inUpper(el, 0.5)) continue;
       var t = spacedText(el);
       if (t.length > 90 || !/VWAP/i.test(t)) continue;
-      var cls = String(el.className || '');
-      var selected =
-        /(^|[\s_-])(selected|active|highlighted)([\s_-]|$)/i.test(cls) ||
+      var selected = /(^|[\s_-])(selected|active|highlighted)([\s_-]|$)/i.test(String(el.className || '')) ||
         (el.getAttribute && el.getAttribute('aria-selected') === 'true');
       if (selected) { if (dispatchEscape()) acted = true; break; }
     }
-    // Promo / upsell / cookie modal close buttons only. NEVER order-panel or
-    // positions close-position controls.
     var buttons = all(null, 'button, [role="button"]');
     for (var j = 0; j < buttons.length; j++) {
       var b = buttons[j];
@@ -630,6 +693,7 @@
         var ancText = anc ? spacedText(anc) : '';
         var grand = anc ? parentOf(anc) : null;
         if (grand) ancText += ' ' + spacedText(grand);
+        if (/close position|close all|order ticket/i.test(ancText)) continue;
         modalish = /cookie|promo|upgrade|upsell|subscribe|special offer|welcome|go premium|try (pro|premium)/i.test(ancText);
       }
       if (modalish && realisticClick(b)) acted = true;
@@ -650,8 +714,8 @@
       if (t !== 'A' && !/^auto$/i.test(t)) continue;
       var r = rectOf(el);
       if (r.width > 64 || r.height > 48) continue;
-      if (h && r.top < h * 0.55) continue; // bottom area only
-      if (w && r.left < w * 0.5) continue; // right side only
+      if (h && r.top < h * 0.55) continue;
+      if (w && r.left < w * 0.5) continue;
       if (!best || r.width * r.height < rectOf(best).width * rectOf(best).height) best = el;
     }
     return best;
@@ -662,58 +726,158 @@
       if (el.getAttribute && el.getAttribute('aria-pressed') === 'true') return true;
       if (el.getAttribute && el.getAttribute('aria-selected') === 'true') return true;
       return /(^|[\s_-])(active|selected|isActive|is-active)([\s_-]|$)/i.test(String(el.className || ''));
-    } catch (e) {
-      return false;
-    }
+    } catch (e) { return false; }
   }
   function realtimeButton() {
-    var named = all(
-      null,
+    var named = all(null,
       '[data-name*="scroll-to-realtime"], [data-name*="go-to-realtime"], [data-name*="realtime"], ' +
-        '[aria-label*="realtime" i], [aria-label*="latest bar" i], [title*="realtime" i], [title*="latest" i]',
-    );
+      '[aria-label*="realtime" i], [aria-label*="latest bar" i], [title*="realtime" i], [title*="latest" i]');
     for (var i = 0; i < named.length; i++) if (visible(named[i])) return named[i];
     return null;
   }
-  /*
-   * Safe, throttled workspace check. Returns a Promise resolving true if it
-   * expanded the drawer (caller may re-scan after the built-in 600ms wait).
-   */
-  function prepareWorkspace(opts) {
-    opts = opts || {};
+  /* Expand paper drawer ONLY if no panel content is visible; never collapse it. */
+  async function ensurePaperPanel(opts) {
+    if (opts.autoExpandPaperPanel === false) return false;
+    if (paperPanelOpen()) {
+      var tab = positionsTab();
+      if (tab && !tabActive(tab)) { clickEl(tab); await delay(300); return true; }
+      return false;
+    }
+    var toggle = paperToggle();
+    if (toggle && clickEl(toggle)) {
+      await delay(600);
+      var tab2 = positionsTab();
+      if (tab2 && !tabActive(tab2)) clickEl(tab2);
+      return true;
+    }
+    return false;
+  }
+  async function prepareWorkspace(opts, run) {
     try { dismissClutter(); } catch (e) {}
     try {
-      var scale = autoScaleButton();
-      if (scale && !isActiveToggle(scale)) realisticClick(scale); // never toggle OFF
+      if (!maRibbonTextNode() && run && !run.legendExpandTried) {
+        run.legendExpandTried = true;
+        var chevron = legendExpandButton();
+        if (chevron && clickEl(chevron)) await delay(400);
+      }
     } catch (e2) {}
     try {
+      var scale = autoScaleButton();
+      if (scale && !isActiveToggle(scale)) realisticClick(scale);
+    } catch (e3) {}
+    try {
       var now = Date.now();
-      var lastRt = Number(global.__qutaiLastRealtimeClickTs) || 0;
-      if (now - lastRt >= 30000) {
+      if (now - (Number(global.__qutaiLastRealtimeClickTs) || 0) >= 30000) {
         var rt = realtimeButton();
         if (rt) { global.__qutaiLastRealtimeClickTs = now; realisticClick(rt); }
       }
-    } catch (e3) {}
-    var pos = null;
-    try { pos = readPosition(opts.symbol); } catch (e4) {}
-    if (pos && pos.collapsed && opts.autoExpandPaperPanel !== false) {
-      if (clickEl(paperToggle())) {
-        return delay(600).then(function () {
-          var tab = positionsTab();
-          if (tab && !tabActive(tab)) clickEl(tab);
-          return true;
-        });
-      }
-      return Promise.resolve(false);
-    }
-    try {
-      var tab2 = positionsTab();
-      if (tab2 && !tabActive(tab2)) clickEl(tab2);
-    } catch (e5) {}
-    return Promise.resolve(false);
+    } catch (e4) {}
+    try { await ensurePaperPanel(opts); } catch (e5) {}
   }
 
-  /* ---------- Exact DOM order execution ---------- */
+  /* ---------- Open position parsing / adoption ---------- */
+  function positionRowEl(symbol) {
+    var sym = String(symbol || 'BTCUSDT').toUpperCase();
+    var els = all(null, 'div, span, td, tr, li, [role="row"]');
+    var best = null;
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i];
+      if (!visible(el) || !inLower(el, 0.4)) continue;
+      var t = spacedText(el);
+      if (t.length > 340) continue;
+      if (t.toUpperCase().indexOf(sym) === -1) continue;
+      if (!/\b(long|short)\b/i.test(t)) continue;
+      if (!best || t.length < spacedText(best).length) best = el;
+    }
+    return best;
+  }
+  function parseOpenPosition(snap, opts) {
+    var pos = readPosition(opts.symbol);
+    var row = positionRowEl(opts.symbol);
+    var side = null;
+    var avgFill = null;
+    var hasNativeBrackets = false;
+    if (row) {
+      var t = spacedText(row);
+      if (/\bshort\b/i.test(t)) side = 'SHORT';
+      else if (/\blong\b/i.test(t)) side = 'LONG';
+      var c = snap && snap.c;
+      var prices = decimalsIn(t).filter(function (v) {
+        return c && c > 0 ? v >= 0.5 * c && v <= 1.5 * c : v > 100;
+      });
+      if (prices.length) avgFill = prices[0];
+      // Row columns: Symbol Side Qty AvgFill TP SL Last PnL — TP/SL present means
+      // >=4 price-range decimals (avg, TP, SL, last); dashes leave only avg+last.
+      if (prices.length >= 4) hasNativeBrackets = true;
+      if (/\b(take profit|stop loss)\b/i.test(t) && prices.length >= 3) hasNativeBrackets = true;
+    }
+    if (!hasNativeBrackets && pos.positionState === 'OPEN') {
+      try { hasNativeBrackets = bracketsVisible(); } catch (e) {}
+    }
+    return {
+      isPaperTrading: pos.isPaperTrading,
+      positionState: pos.positionState,
+      paperEquity: pos.paperEquity,
+      collapsed: pos.collapsed,
+      bottomSample: pos.bottomSample,
+      accountMargin: pos.accountMargin,
+      unrealizedPnl: pos.unrealizedPnl,
+      marginBuffer: pos.marginBuffer,
+      side: side,
+      avgFill: avgFill,
+      hasNativeBrackets: hasNativeBrackets,
+      row: row,
+    };
+  }
+  function chartSnapshot(opts) {
+    opts = opts || {};
+    var ohlc = readOhlc();
+    var ema = readEma(ohlc.c);
+    var pos = readPosition(opts.symbol);
+    var signal = 'WAIT';
+    if (ohlc.o !== null && ohlc.c !== null && ema.ema9 !== null && ema.ema21 !== null) {
+      if (ema.ema9 > ema.ema21 && ohlc.c > ema.ema9 && ohlc.c > ohlc.o) signal = 'LONG';
+      else if (ema.ema9 < ema.ema21 && ohlc.c < ema.ema9 && ohlc.c < ohlc.o) signal = 'SHORT';
+    }
+    var snap = {
+      o: ohlc.o, h: ohlc.h, l: ohlc.l, c: ohlc.c,
+      ema9: ema.ema9, ema21: ema.ema21, signal: signal,
+      isPaperTrading: pos.isPaperTrading, positionState: pos.positionState,
+      paperEquity: pos.paperEquity, at: new Date().toISOString(),
+    };
+    if (ema.ema9 === null || ema.ema21 === null || pos.positionState === 'COLLAPSED' || pos.positionState === 'UNKNOWN') {
+      snap.debug = {
+        maLeafTexts: String(ema.maLeafTexts || '').slice(0, 260),
+        bottomSample: String(pos.bottomSample || '').slice(0, 180),
+      };
+    }
+    return snap;
+  }
+  function payload(mode, triggered, snap, reason, debugText) {
+    var out = {
+      triggered: triggered === true,
+      mode: mode,
+      o: snap ? snap.o : null, h: snap ? snap.h : null, l: snap ? snap.l : null, c: snap ? snap.c : null,
+      ema9: snap ? snap.ema9 : null, ema21: snap ? snap.ema21 : null,
+      signal: snap ? snap.signal : 'WAIT',
+      isPaperTrading: snap ? snap.isPaperTrading === true : false,
+      positionState: snap ? snap.positionState : 'UNKNOWN',
+      paperEquity: snap ? snap.paperEquity : null,
+      at: new Date().toISOString(),
+    };
+    if (reason === 'timeout') out.reason = 'timeout';
+    if (debugText) {
+      out.debug = {
+        maLeafTexts: String(debugText).slice(0, 180),
+        bottomSample: String((snap && snap.debug && snap.debug.bottomSample) || debugText).slice(0, 180),
+      };
+    } else if (snap && snap.debug) {
+      out.debug = snap.debug;
+    }
+    return out;
+  }
+
+  /* ---------- DOM entry / exit ---------- */
   function findTopLeftTradeButtons() {
     var cands = all(null, 'button, [role="button"], div');
     var buy = null;
@@ -725,6 +889,7 @@
       if (!(r.top >= 40 && r.top <= 260 && r.left <= 520)) continue;
       if (!(r.width >= 48 && r.width <= 220 && r.height >= 26 && r.height <= 80)) continue;
       var t = spacedText(el);
+      if (/VWAP/i.test(t)) continue;
       if (!/\d[\d,]*\.\d+/.test(t)) continue;
       var hasBuy = /\bBUY\b/i.test(t);
       var hasSell = /\bSELL\b/i.test(t);
@@ -744,8 +909,7 @@
       if (r.width < 180 || r.height < 120) continue;
       var info = ancestorInfo(el, 2);
       var t = spacedText(el);
-      var looksPanel =
-        /order/i.test(info) ||
+      var looksPanel = /order/i.test(info) ||
         (/order/i.test(t) && /\b(buy|sell)\b/i.test(t) && /(quantity|qty|market|limit|take profit|stop loss)/i.test(t));
       if (!looksPanel || t.length > 4000) continue;
       if (!best || t.length < spacedText(best).length) best = el;
@@ -767,241 +931,323 @@
     }
     return best;
   }
-  /*
-   * Click BUY/SELL for a triggered entry. Resolves { snap, failure } where
-   * failure is a compact sanitized string (debug only) or null. Cooldown is
-   * stamped BEFORE clicking so a double-fire is impossible.
-   */
-  function executeDomOrder(snap, opts) {
-    var side = snap.signal === 'LONG' ? 'buy' : 'sell';
-    var now = Date.now();
-    var last = Number(global.__qutaiLastDomOrderTs) || 0;
-    if (now - last < 20000) return Promise.resolve({ snap: snap, failure: 'dom-order cooldown', blocked: true });
+  async function enterPositionDom(signal, snap, opts) {
+    var s = session();
+    var side = signal === 'LONG' ? 'buy' : 'sell';
     var buttons = findTopLeftTradeButtons();
     var target = side === 'buy' ? buttons.buy : buttons.sell;
-    if (!target) return Promise.resolve({ snap: snap, failure: 'dom-order ' + side + ' button not found' });
-    global.__qutaiLastDomOrderTs = now;
+    if (!target) { s.lastAction = 'ENTER FAIL NO BTN'; return false; }
+    global.__qutaiLastDomOrderTs = Date.now(); // 20s click lock, stamped before clicking
     realisticClick(target);
-    return delay(1000).then(function () {
-      var panel = null;
-      try { panel = findOrderPanel(); } catch (e) {}
-      if (!panel) return null;
+    await delay(900);
+    var panel = null;
+    try { panel = findOrderPanel(); } catch (e) {}
+    if (panel) {
       var panelText = spacedText(panel);
-      var marketPaper = /\bmarket\b/i.test(panelText) && /paper/i.test(panelText);
-      if (!marketPaper) return 'order panel not market+paper, not submitted';
+      if (!/paper/i.test(panelText)) { s.lastAction = 'ENTER BLOCKED NON-PAPER PANEL'; return false; }
+      var marketBtn = smallestClickableIn(panel, /^\s*market\s*$/i, null);
+      if (marketBtn && !isActiveToggle(marketBtn)) { realisticClick(marketBtn); await delay(300); }
       var preset = smallestClickableIn(panel, /scalp\s*035[\s-]*020/i, null);
-      if (preset) realisticClick(preset);
-      // Quantity is kept exactly as the panel shows it (preset/user-set).
-      var submitRe = side === 'buy' ? /^\s*buy\b/i : /^\s*sell\b/i;
-      var submit = smallestClickableIn(panel, submitRe, /scalp/i);
-      if (!submit) return 'order panel submit not found';
+      if (preset) { realisticClick(preset); await delay(200); }
+      var submit = smallestClickableIn(panel, side === 'buy' ? /^\s*buy\b/i : /^\s*sell\b/i, /scalp/i);
+      if (!submit) { s.lastAction = 'ENTER FAIL NO SUBMIT'; return false; }
       realisticClick(submit);
-      return delay(1200).then(function () { return null; });
-    }).then(function (panelFailure) {
-      var after = snap;
-      try { after = chartSnapshot(opts) || snap; } catch (e) {}
-      var brk = false;
-      try { brk = bracketsVisible(); } catch (e2) {}
-      updateHud(after, brk);
-      var failure = panelFailure || null;
-      if (!failure && after.positionState !== 'OPEN') failure = 'dom-order clicked, position still ' + after.positionState;
-      if (!failure && !brk) failure = 'dom-order open, brackets not visible';
-      return { snap: after, failure: failure, bracketOk: brk };
-    });
+      await delay(1200);
+      var panel2 = null;
+      try { panel2 = findOrderPanel(); } catch (e2) {}
+      if (panel2) {
+        var closeBtn = smallestClickableIn(panel2, /^[×✕✖xX]$/, null) ||
+          all(panel2, '[aria-label*="close" i], [data-name*="close"]').filter(visible)[0];
+        if (closeBtn && !/close[\s-]*position/i.test(
+          (closeBtn.getAttribute ? (closeBtn.getAttribute('aria-label') || '') : ''))) realisticClick(closeBtn);
+      }
+    }
+    s.entryPrice = snap.c;
+    s.entrySide = signal;
+    s.entryTs = Date.now();
+    s.peakPnlPct = 0;
+    s.entryEquity = equityNum(snap);
+    s.lastAction = 'ENTER ' + signal;
+    return true;
+  }
+  function confirmModalClick() {
+    var dialogs = all(null, '[role="dialog"], [role="alertdialog"], div');
+    for (var i = 0; i < dialogs.length; i++) {
+      var el = dialogs[i];
+      if (!visible(el)) continue;
+      var t = spacedText(el);
+      if (t.length > 600) continue;
+      if (!/close (position|all)|confirm/i.test(t)) continue;
+      var btn = smallestClickableIn(el, /^\s*(confirm|yes|close position|close all( positions)?)\s*$/i, null) ||
+        smallestClickableIn(el, /\b(confirm|yes)\b/i, /cancel|keep/i);
+      if (btn) { realisticClick(btn); return true; }
+    }
+    return false;
+  }
+  function closeAllButton() {
+    var cands = all(null, 'button, [role="button"], div, span');
+    var best = null;
+    for (var i = 0; i < cands.length; i++) {
+      var el = cands[i];
+      if (!visible(el) || !inLower(el, 0.4)) continue;
+      var t = spacedText(el);
+      if (!/^close all positions\b/i.test(t) || t.length > 40) continue;
+      if (!best || t.length < spacedText(best).length) best = el;
+    }
+    return best;
+  }
+  async function closePositionDom(reason, snap, opts) {
+    var s = session();
+    s.lastAction = 'CLOSE ' + reason;
+    await ensurePaperPanel(opts);
+    var tab = positionsTab();
+    if (tab && !tabActive(tab)) { clickEl(tab); await delay(300); }
+    var row = positionRowEl(opts.symbol);
+    var closeBtn = null;
+    if (row) {
+      closeBtn = all(row,
+        '[data-name="close-position-button"], [data-name="position-close-button"], ' +
+        '[aria-label*="Close position" i], [title*="Close position" i]').filter(visible)[0] || null;
+      if (!closeBtn) {
+        var clickables = all(row, 'button, [role="button"]').filter(function (el) {
+          if (!visible(el)) return false;
+          var label = clean((el.getAttribute ? (el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('title') || '') : '') +
+            ' ' + clean(el.textContent || ''));
+          return !/edit|pencil|modify|✎|✏/i.test(label);
+        });
+        clickables.sort(function (a, b) { return rectOf(b).left - rectOf(a).left; });
+        closeBtn = clickables[0] || null;
+      }
+    }
+    if (!closeBtn) {
+      closeBtn = all(null,
+        '[data-name="close-position-button"], [data-name="position-close-button"], ' +
+        '[aria-label*="Close position" i], [title*="Close position" i]').filter(visible)[0] || null;
+    }
+    if (closeBtn) {
+      try { if (closeBtn.scrollIntoView) closeBtn.scrollIntoView({ block: 'nearest', inline: 'end' }); } catch (e) {}
+      realisticClick(closeBtn);
+      await delay(600);
+      confirmModalClick();
+      await delay(1200);
+      var after = chartSnapshot(opts);
+      if (after.positionState !== 'OPEN') return true;
+    }
+    var allBtn = closeAllButton();
+    if (allBtn) {
+      realisticClick(allBtn);
+      await delay(600);
+      confirmModalClick();
+      await delay(1200);
+      return chartSnapshot(opts).positionState !== 'OPEN';
+    }
+    return false;
   }
 
-  function chartSnapshot(opts) {
-    opts = opts || {};
-    var ohlc = readOhlc();
-    var ema = readEma(ohlc.c);
-    var pos = readPosition(opts.symbol);
-    var signal = 'WAIT';
-    if (ohlc.o !== null && ohlc.c !== null && ema.ema9 !== null && ema.ema21 !== null) {
-      if (ema.ema9 > ema.ema21 && ohlc.c > ema.ema9 && ohlc.c > ohlc.o) signal = 'LONG';
-      else if (ema.ema9 < ema.ema21 && ohlc.c < ema.ema9 && ohlc.c < ohlc.o) signal = 'SHORT';
-    }
-    var snap = {
-      o: ohlc.o,
-      h: ohlc.h,
-      l: ohlc.l,
-      c: ohlc.c,
-      ema9: ema.ema9,
-      ema21: ema.ema21,
-      signal: signal,
-      isPaperTrading: pos.isPaperTrading,
-      positionState: pos.positionState,
-      paperEquity: pos.paperEquity,
-      at: new Date().toISOString(),
-    };
-    if (ema.ema9 === null || ema.ema21 === null || pos.positionState === 'COLLAPSED' || pos.positionState === 'UNKNOWN') {
-      snap.debug = {
-        maLeafTexts: String(ema.maLeafTexts || '').slice(0, 260),
-        bottomSample: String(pos.bottomSample || '').slice(0, 180),
-      };
-    }
+  /* ---------- Engine ---------- */
+  function pnlPctFor(s, c) {
+    if (!s.entryPrice || !c || !s.entrySide) return null;
+    var raw = ((c - s.entryPrice) / s.entryPrice) * 100;
+    return s.entrySide === 'SHORT' ? -raw : raw;
+  }
+  function cooldownRemainingSec(s, now) {
+    if (!s.lastCloseTs || !s.lastOutcome) return 0;
+    var wait = (s.lastOutcome === 'WIN' ? CONFIG.COOLDOWN_AFTER_WIN_SEC : CONFIG.COOLDOWN_AFTER_LOSS_SEC) * 1000;
+    var left = s.lastCloseTs + wait - now;
+    return left > 0 ? left / 1000 : 0;
+  }
+  async function accountClose(s, opts, run) {
+    await delay(1200); // equity settle
+    var snap = null;
+    try { snap = chartSnapshot(opts); } catch (e) {}
+    var eq = equityNum(snap);
+    var delta = eq !== null && s.entryEquity !== null && s.entryEquity !== undefined ? eq - s.entryEquity : null;
+    var pnl = s.lastPnlPct;
+    var win;
+    if (delta !== null && delta !== 0) win = delta > 0;
+    else win = pnl !== null && pnl !== undefined ? pnl > 0 : false;
+    s.trades += 1;
+    if (win) { s.wins += 1; s.consecutiveLosses = 0; s.lastOutcome = 'WIN'; }
+    else { s.losses += 1; s.consecutiveLosses += 1; s.lastOutcome = 'LOSS'; }
+    if (delta !== null) s.sessionPnlUsd += delta;
+    else if (pnl !== null && pnl !== undefined && s.entryPrice) s.sessionPnlUsd += (pnl / 100) * s.entryPrice * 0.01;
+    s.lastCloseTs = Date.now();
+    s.lastAction = 'CLOSED ' + s.lastOutcome + ' ' + fmtSigned(pnl) + '%';
+    s.entryPrice = null; s.entrySide = null; s.entryTs = null; s.entryEquity = null; s.peakPnlPct = 0;
+    run.wasOpen = false;
     return snap;
   }
-
-  function clickEl(el) {
-    if (!el) return false;
-    try {
-      el.click();
-      return true;
-    } catch (e) {
-      return false;
-    }
-  }
-  function delay(ms) {
-    return new Promise(function (resolve) { setTimeout(resolve, ms); });
-  }
-  /* Expand a collapsed Paper Trading drawer once, then re-check after 600ms. */
-  function autoExpand(opts) {
-    var pos = readPosition(opts.symbol);
-    if (!pos.collapsed) return Promise.resolve(false);
-    if (!clickEl(paperToggle())) return Promise.resolve(false);
-    return delay(600).then(function () {
-      var tab = positionsTab();
-      if (tab && !tabActive(tab)) clickEl(tab);
-      return true;
-    });
+  function hardStopReason(s, run) {
+    if (run.paperLostStreak >= 3) return 'PAPER TRADING LOST';
+    if (s.consecutiveLosses >= CONFIG.MAX_CONSECUTIVE_LOSSES) return 'RISK LIMIT CONSECUTIVE LOSSES';
+    if (s.sessionPnlUsd <= -CONFIG.MAX_SESSION_LOSS_USD) return 'RISK LIMIT SESSION LOSS';
+    if (run.badReadStreak >= CONFIG.MAX_BAD_READ_TICKS) return 'BAD DOM READS';
+    return null;
   }
 
-  function watchChartSignal(opts) {
+  async function watchChartSignal(opts) {
     opts = opts || {};
     var mode = opts.mode === 'exit_or_flat' || opts.mode === 'snapshot' ? opts.mode : 'entry';
-    var timeoutSeconds = Math.min(3600, Math.max(5, Number(opts.timeoutSeconds) || 120));
-    var pollMs = Math.min(5000, Math.max(500, Number(opts.pollMs) || 1000));
-    var expand = opts.autoExpandPaperPanel !== false;
-    return new Promise(function (resolve) {
-      var latest = null;
-      var done = false;
-      var interval = null;
-      var timer = null;
-      var expandTried = false;
-      var legendExpandTried = false;
-      var executing = false;
-      var preparing = false;
-      var lastPrepareTs = 0;
-      function finish(payload) {
-        if (done) return;
-        done = true;
-        if (interval !== null) clearInterval(interval);
-        if (timer !== null) clearTimeout(timer);
-        resolve(payload);
+    var timeoutSeconds = Math.min(3600, Math.max(1, Number(opts.timeoutSeconds) || 120));
+    var pollMs = Math.min(5000, Math.max(50, Number(opts.pollMs) || 1000));
+    var s = session();
+    global.__qutaiRunId = (Number(global.__qutaiRunId) || 0) + 1;
+    var myRunId = global.__qutaiRunId;
+    var run = {
+      legendExpandTried: false, badReadStreak: 0, paperLostStreak: 0,
+      wasOpen: false, lastPrepareTs: 0, lastCloseAttemptTs: 0, adopted: false,
+    };
+    function superseded() { return myRunId !== global.__qutaiRunId; }
+
+    if (mode === 'snapshot') {
+      var snap0 = chartSnapshot(opts); // strictly read-only: no clicks
+      var pos0 = parseOpenPosition(snap0, opts);
+      if (pos0.positionState === 'OPEN' && pos0.avgFill && !s.entryPrice) {
+        s.entryPrice = pos0.avgFill; s.entrySide = pos0.side; // adopt read-only
       }
-      function triggered(snap) {
-        if (mode === 'snapshot') return true;
-        if (mode === 'exit_or_flat') return snap.positionState === 'FLAT';
-        return snap.positionState === 'FLAT' && (snap.signal === 'LONG' || snap.signal === 'SHORT');
+      updateHud(snap0, { pnlPct: pnlPctFor(s, snap0.c), hasNativeBrackets: pos0.hasNativeBrackets, cooldownSec: 0 });
+      return payload(mode, true, snap0, null, null);
+    }
+
+    s.stoppedReason = null;
+    var deadline = Date.now() + timeoutSeconds * 1000;
+    var latest = null;
+    await prepareWorkspace(opts, run);
+    run.lastPrepareTs = Date.now();
+
+    while (!superseded()) {
+      var snap = null;
+      var pos = null;
+      try {
+        snap = chartSnapshot(opts);
+        pos = parseOpenPosition(snap, opts);
+        snap.positionState = pos.positionState;
+        snap.isPaperTrading = pos.isPaperTrading;
+        snap.paperEquity = pos.paperEquity;
+      } catch (e) {
+        run.badReadStreak += 1;
+        snap = latest;
       }
-      function maybePrepare(force) {
-        var now = Date.now();
-        if (preparing || (!force && now - lastPrepareTs < 12000)) return Promise.resolve(false);
-        preparing = true;
-        lastPrepareTs = now;
-        var p;
-        try { p = prepareWorkspace(opts); } catch (e) { p = Promise.resolve(false); }
-        return Promise.resolve(p).then(
-          function (r) { preparing = false; return r; },
-          function () { preparing = false; return false; },
-        );
-      }
-      function finishEntry(snap) {
-        // Exact DOM order execution: entry mode only, paper + FLAT only.
-        if (snap.isPaperTrading !== true) {
-          var bad = Object.assign({}, snap, {
-            debug: {
-              maLeafTexts: (snap.debug && snap.debug.maLeafTexts) || '',
-              bottomSample: 'dom-order blocked: not paper trading',
-            },
-          });
-          finish(Object.assign({ triggered: true, mode: mode }, bad));
-          return;
+      if (snap) latest = snap;
+      var now = Date.now();
+
+      if (snap && snap.c !== null && snap.c !== undefined) {
+        if (s.lastPrice === null || snap.c !== s.lastPrice) {
+          s.lastPrice = snap.c;
+          s.lastPriceChangeTs = now;
         }
-        executing = true;
-        if (interval !== null) clearInterval(interval);
-        if (timer !== null) clearTimeout(timer);
-        executeDomOrder(snap, opts).then(function (res) {
-          executing = false;
-          if (res.blocked) {
-            // 20s cooldown: keep watching, never double-fire; retry after it lapses.
-            interval = setInterval(tick, pollMs);
-            timer = setTimeout(onTimeout, timeoutSeconds * 1000);
-            return;
-          }
-          var out = Object.assign({}, res.snap);
-          if (res.failure) {
-            out.debug = {
-              maLeafTexts: (out.debug && out.debug.maLeafTexts) || '',
-              bottomSample: String(res.failure).slice(0, 180),
-            };
-          } else {
-            delete out.debug;
-          }
-          finish(Object.assign({ triggered: true, mode: mode }, out));
-        }, function () {
-          executing = false;
-          finish(Object.assign({ triggered: true, mode: mode }, snap));
-        });
       }
-      function tick() {
-        if (done || executing) return;
-        var snap = null;
-        try { snap = chartSnapshot(opts); } catch (e) { snap = latest; }
-        if (snap) latest = snap;
-        if (!latest) return;
-        try { updateHud(latest, bracketsVisible()); } catch (e2) {}
-        if (
-          (latest.ema9 === null || latest.ema21 === null) &&
-          !legendExpandTried &&
-          !maRibbonTextNode()
-        ) {
-          // Collapsed legend: click the expand chevron ONCE, wait 400ms, re-scan.
-          legendExpandTried = true;
-          var chevron = legendExpandButton();
-          if (chevron && clickEl(chevron)) {
-            delay(400).then(function () { if (!done) tick(); });
-            return;
-          }
+      var badRead = !snap || snap.c === null || snap.c === undefined ||
+        (pos && pos.positionState === 'FLAT' && (snap.ema9 === null || snap.ema21 === null));
+      if (badRead) run.badReadStreak += 1; else run.badReadStreak = 0;
+      if (pos && pos.isPaperTrading !== true) run.paperLostStreak += 1; else run.paperLostStreak = 0;
+      if (s.startEquity === null && snap) s.startEquity = equityNum(snap);
+
+      // Adopt / refresh open position identity.
+      var pnlPct = null;
+      if (pos && pos.positionState === 'OPEN') {
+        if (!run.wasOpen && !s.entryPrice && pos.avgFill === null) {
+          await ensurePaperPanel(opts); // drawer may hide avgFill; expand first
+          try { pos = parseOpenPosition(snap, opts); } catch (e2) {}
         }
-        if (latest.positionState === 'COLLAPSED' && expand && !expandTried) {
-          expandTried = true;
-          autoExpand(opts).then(function () { if (!done) tick(); });
-          return;
+        if (pos.side) s.entrySide = pos.side;
+        if (pos.avgFill) s.entryPrice = pos.avgFill;
+        if (!s.entryTs) s.entryTs = now;
+        if (s.entryEquity === null || s.entryEquity === undefined) s.entryEquity = equityNum(snap);
+        pnlPct = pnlPctFor(s, snap && snap.c);
+        if (pnlPct !== null) {
+          s.lastPnlPct = pnlPct;
+          if (pnlPct > s.peakPnlPct) s.peakPnlPct = pnlPct;
         }
-        if (triggered(latest)) {
-          if (mode === 'entry') finishEntry(latest);
-          else finish(Object.assign({ triggered: true, mode: mode }, latest));
-          return;
-        }
-        maybePrepare(false); // layout-drift recovery, throttled to 12s
+        run.wasOpen = true;
       }
-      function onTimeout() {
-        if (executing) { timer = setTimeout(onTimeout, 1000); return; }
-        var snap = latest;
-        try { snap = chartSnapshot(opts) || latest; } catch (e) {}
-        finish(Object.assign({ triggered: false, reason: 'timeout', mode: mode }, snap || {}));
+
+      // OPEN -> FLAT transition: accounting (native brackets or our close).
+      if (pos && pos.positionState === 'FLAT' && run.wasOpen) {
+        var settled = await accountClose(s, opts, run);
+        if (settled) { latest = settled; snap = settled; }
+        pos = parseOpenPosition(snap, opts);
       }
-      maybePrepare(true).then(function () {
-        if (done) return;
-        tick();
-        if (done) return;
-        interval = setInterval(tick, pollMs);
-        timer = setTimeout(onTimeout, timeoutSeconds * 1000);
+
+      var cdSec = cooldownRemainingSec(s, Date.now());
+      updateHud(snap, {
+        pnlPct: pnlPct,
+        hasNativeBrackets: pos ? pos.hasNativeBrackets : false,
+        cooldownSec: cdSec,
       });
-    });
+
+      var stop = hardStopReason(s, run);
+      if (stop) {
+        s.stoppedReason = stop;
+        s.lastAction = 'STOPPED: ' + stop;
+        updateHud(snap, { pnlPct: pnlPct, hasNativeBrackets: pos ? pos.hasNativeBrackets : false, cooldownSec: 0 });
+        return payload(mode, true, snap, null, 'STOPPED: ' + stop);
+      }
+
+      if (mode === 'exit_or_flat' && pos && pos.positionState === 'FLAT') {
+        return payload(mode, true, snap, null, null);
+      }
+
+      // Manage open position exits (only when no native brackets).
+      if (pos && pos.positionState === 'OPEN' && !pos.hasNativeBrackets && pnlPct !== null) {
+        var holdSec = s.entryTs ? (now - s.entryTs) / 1000 : 0;
+        var exitReason = null;
+        if (pnlPct >= CONFIG.TP_PCT) exitReason = 'TP';
+        else if (pnlPct <= -CONFIG.SL_PCT) exitReason = 'SL';
+        else if (s.peakPnlPct >= CONFIG.TRAIL_ARM_PCT && pnlPct <= s.peakPnlPct - CONFIG.TRAIL_OFFSET_PCT) exitReason = 'TRAIL';
+        else if (holdSec >= CONFIG.MAX_HOLD_SEC) exitReason = 'TIME';
+        if (exitReason && now - run.lastCloseAttemptTs >= 5000) {
+          run.lastCloseAttemptTs = now;
+          await closePositionDom(exitReason, snap, opts);
+          continue; // re-read immediately; accounting on FLAT transition
+        }
+      }
+
+      // Entries (entry mode, FLAT, paper, fresh, spread/chase/cooldown guards).
+      if (mode === 'entry' && pos && pos.positionState === 'FLAT' && pos.isPaperTrading === true &&
+          snap && (snap.signal === 'LONG' || snap.signal === 'SHORT') &&
+          snap.ema9 !== null && snap.ema21 !== null && snap.c) {
+        var spreadPct = Math.abs(snap.ema9 - snap.ema21) / snap.c * 100;
+        var chasePct = Math.abs(snap.c - snap.ema9) / snap.ema9 * 100;
+        var stale = s.lastPriceChangeTs && now - s.lastPriceChangeTs >= CONFIG.STALE_FEED_SEC * 1000;
+        var clickLock = now - (Number(global.__qutaiLastDomOrderTs) || 0) < 20000;
+        if (spreadPct < CONFIG.MIN_EMA_SPREAD_PCT) s.lastAction = 'SKIP CHOP';
+        else if (chasePct > CONFIG.MAX_CHASE_PCT) s.lastAction = 'SKIP CHASE';
+        else if (stale) s.lastAction = 'SKIP STALE FEED';
+        else if (cdSec > 0) s.lastAction = 'COOLDOWN';
+        else if (!clickLock) {
+          await enterPositionDom(snap.signal, snap, opts);
+          continue;
+        }
+      }
+
+      if (Date.now() >= deadline) break;
+      if (Date.now() - run.lastPrepareTs >= 8000) {
+        run.lastPrepareTs = Date.now();
+        await prepareWorkspace(opts, run);
+        if (Date.now() >= deadline) break;
+      }
+      await delay(Math.min(pollMs, Math.max(10, deadline - Date.now())));
+    }
+    // Normal chunk completion: healthy timeout, LLM starts next chunk.
+    var finalSnap = latest;
+    try { finalSnap = chartSnapshot(opts) || latest; } catch (e3) {}
+    return payload(mode, false, finalSnap, 'timeout', null);
   }
 
   global.__qutaiWatchChartSignal = watchChartSignal;
   global.__qutaiWatchChartSnapshot = chartSnapshot;
+  global.__qutaiWatcherConfig = CONFIG;
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
       watchChartSignal: watchChartSignal,
       chartSnapshot: chartSnapshot,
       prepareWorkspace: prepareWorkspace,
       findTopLeftTradeButtons: findTopLeftTradeButtons,
+      parseOpenPosition: parseOpenPosition,
       updateHud: updateHud,
       bracketsVisible: bracketsVisible,
+      CONFIG: CONFIG,
     };
   }
 })(typeof window !== 'undefined' ? window : globalThis);
