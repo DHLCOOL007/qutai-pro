@@ -3047,4 +3047,13 @@ export const es: Record<keyof typeof en, string> = {
   'agentTab.ownerDecision': "Necesita tu decisión",
   'agentTab.verified': "Verificado",
   'agentTab.unresolved': "Sin resolver",
+  'agentTab.approveTitle': "¿Aprobar esta acción?",
+  'agentTab.approveOnce': "Aprobar una vez",
+  'agentTab.reject': "Rechazar",
+  'agentTab.pause': "Pausar",
+  'agentTab.stop': "Detener",
+  'agentTab.blockedNoOverride': "Bloqueado por la política. No se puede anular.",
+  'agentTab.unknownOutcome': "Resultado desconocido. Puede que ya haya ocurrido; no se reintentará automáticamente.",
+  'agentTab.duplicateWarning': "Repetirlo podría duplicar un efecto que ya ocurrió.",
+  'agentTab.privacyLocalOnly': "Solo local: nada sale de este dispositivo.",
 };

@@ -3046,4 +3046,13 @@ export const en = {
   'agentTab.ownerDecision': "Needs your decision",
   'agentTab.verified': "Verified",
   'agentTab.unresolved': "Unresolved",
+  'agentTab.approveTitle': "Approve this action?",
+  'agentTab.approveOnce': "Approve once",
+  'agentTab.reject': "Reject",
+  'agentTab.pause': "Pause",
+  'agentTab.stop': "Stop",
+  'agentTab.blockedNoOverride': "Blocked by policy. This cannot be overridden.",
+  'agentTab.unknownOutcome': "Outcome unknown. It may already have happened; it will not be retried automatically.",
+  'agentTab.duplicateWarning': "Repeating this could duplicate an effect that already happened.",
+  'agentTab.privacyLocalOnly': "Local only: nothing leaves this device.",
 } as const;

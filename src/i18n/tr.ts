@@ -3050,4 +3050,13 @@ export const tr: Record<keyof typeof en, string> = {
   'agentTab.ownerDecision': "Kararınız gerekli",
   'agentTab.verified': "Doğrulandı",
   'agentTab.unresolved': "Çözülmedi",
+  'agentTab.approveTitle': "Bu eylem onaylansın mı?",
+  'agentTab.approveOnce': "Bir kez onayla",
+  'agentTab.reject': "Reddet",
+  'agentTab.pause': "Duraklat",
+  'agentTab.stop': "Durdur",
+  'agentTab.blockedNoOverride': "Politika tarafından engellendi. Geçersiz kılınamaz.",
+  'agentTab.unknownOutcome': "Sonuç bilinmiyor. Zaten gerçekleşmiş olabilir; otomatik tekrar denenmeyecek.",
+  'agentTab.duplicateWarning': "Tekrarlamak, zaten gerçekleşmiş bir etkiyi çoğaltabilir.",
+  'agentTab.privacyLocalOnly': "Yalnızca yerel: bu cihazdan hiçbir şey çıkmaz.",
 };

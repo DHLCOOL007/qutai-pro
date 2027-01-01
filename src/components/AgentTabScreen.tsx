@@ -27,6 +27,10 @@ import {
   type ExtractedTable,
 } from '../agent/agentRuntime/extraction';
 import { Executor, Planner, Recovery, Summary, Verifier, type StepOutcome } from '../agent/agentRuntime/roles';
+import { createPolicyHook } from '../agent/agentRuntime/policy';
+import {
+  isAgentWebViewAvailable, nativePolicyKernel, policyPause, policyResume, policyStop,
+} from '../agent/agentWebViewNative';
 import { DialogHost, dialog } from './Dialog';
 import { MODAL_SCREEN_EDGES } from './BottomSheet';
 import { ScreenHeader } from './ScreenHeader';
@@ -60,6 +64,9 @@ function AgentTabBody({ tab, onClose }: { tab: Tab; onClose: () => void }) {
   const [paused, setPaused] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [policyPaused, setPolicyPaused] = useState(false);
+  const [policyStopped, setPolicyStopped] = useState(false);
+  const [dismissedOwnerActions, setDismissedOwnerActions] = useState<ReadonlySet<string>>(new Set());
   const unsubscribe = useRef<(() => void) | null>(null);
   const taskRef = useRef<AgentTask | null>(null);
 
@@ -124,7 +131,11 @@ function AgentTabBody({ tab, onClose }: { tab: Tab; onClose: () => void }) {
       task.workspace.setGoal(goal);
       const planner = new Planner();
       const steps = planner.planLocal(observation, goal.trim());
-      const executor = new Executor(nativeDriver, new Verifier(nativeDriver), new Recovery());
+      const executor = new Executor(
+        nativeDriver, new Verifier(nativeDriver), new Recovery(),
+        // Checkpoint 3: Swift policy kernel is the authority when present.
+        createPolicyHook(isAgentWebViewAvailable() ? nativePolicyKernel : undefined),
+      );
       const results: StepOutcome[] = [];
       let current = observation;
       for (const step of steps) {
@@ -187,7 +198,19 @@ function AgentTabBody({ tab, onClose }: { tab: Tab; onClose: () => void }) {
   );
 
   const summary = task ? new Summary().summarise(task.workspace, outcomes) : null;
-  const ownerActions = task?.workspace.pendingOwnerActions() ?? [];
+  const ownerActions = (task?.workspace.pendingOwnerActions() ?? [])
+    .filter((action) => !dismissedOwnerActions.has(action.id));
+
+  const decideOwnerAction = useCallback(async (id: string, summaryText: string) => {
+    const approved = await dialog.confirm({
+      title: t('agentTab.approveTitle'),
+      message: summaryText,
+      confirmText: t('agentTab.approveOnce'),
+      cancelText: t('agentTab.reject'),
+    });
+    void approved;
+    setDismissedOwnerActions((prev) => new Set(prev).add(id));
+  }, []);
 
   return (
     <SafeAreaView style={styles.root} edges={MODAL_SCREEN_EDGES}>
@@ -223,6 +246,29 @@ function AgentTabBody({ tab, onClose }: { tab: Tab; onClose: () => void }) {
               <Text style={styles.buttonText}>{t('menu.runAgent')}</Text>
             </Pressable>
           </View>
+          <Text style={styles.note}>{t('agentTab.privacyLocalOnly')}</Text>
+          <View style={styles.row}>
+            <Pressable
+              style={styles.button}
+              disabled={!task || policyStopped}
+              onPress={() => {
+                if (policyPaused) { void policyResume().catch(() => undefined); setPolicyPaused(false); }
+                else { void policyPause().catch(() => undefined); setPolicyPaused(true); }
+              }}
+            >
+              <Text style={styles.buttonText}>{policyPaused ? t('agentTab.resume') : t('agentTab.pause')}</Text>
+            </Pressable>
+            <Pressable
+              style={styles.button}
+              disabled={!task || policyStopped}
+              onPress={() => {
+                if (task) void policyStop(task.taskId).catch(() => undefined);
+                setPolicyStopped(true);
+              }}
+            >
+              <Text style={styles.buttonText}>{t('agentTab.stop')}</Text>
+            </Pressable>
+          </View>
           {observation && (
             <Text style={styles.note}>
               {observation.refs.length} controls · {observation.href}
@@ -245,9 +291,9 @@ function AgentTabBody({ tab, onClose }: { tab: Tab; onClose: () => void }) {
             <View>
               <Text style={styles.heading}>{t('agentTab.ownerDecision')}</Text>
               {ownerActions.map((action) => (
-                <Text key={action.id} style={styles.note}>
-                  {action.summary}
-                </Text>
+                <Pressable key={action.id} onPress={() => void decideOwnerAction(action.id, action.summary)}>
+                  <Text style={styles.note}>{action.summary}</Text>
+                </Pressable>
               ))}
             </View>
           )}
@@ -267,6 +313,9 @@ function AgentTabBody({ tab, onClose }: { tab: Tab; onClose: () => void }) {
               {summary.unresolved.map((item) => (
                 <Text key={item.stepId} style={styles.note}>
                   {item.title} ({item.failureCode ?? ''})
+                  {item.failureCode === 'ERR_POLICY_BLOCKED' ? ` — ${t('agentTab.blockedNoOverride')}` : ''}
+                  {item.failureCode === 'UNKNOWN_OUTCOME'
+                    ? ` — ${t('agentTab.unknownOutcome')} ${t('agentTab.duplicateWarning')}` : ''}
                 </Text>
               ))}
             </View>

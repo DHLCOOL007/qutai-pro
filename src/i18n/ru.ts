@@ -3052,4 +3052,13 @@ export const ru: Record<keyof typeof en, string> = {
   'agentTab.ownerDecision': "Нужно ваше решение",
   'agentTab.verified': "Проверено",
   'agentTab.unresolved': "Не решено",
+  'agentTab.approveTitle': "Одобрить это действие?",
+  'agentTab.approveOnce': "Одобрить один раз",
+  'agentTab.reject': "Отклонить",
+  'agentTab.pause': "Пауза",
+  'agentTab.stop': "Стоп",
+  'agentTab.blockedNoOverride': "Заблокировано политикой. Обход невозможен.",
+  'agentTab.unknownOutcome': "Результат неизвестен. Возможно, уже произошло; автоматического повтора не будет.",
+  'agentTab.duplicateWarning': "Повтор может продублировать уже произошедший эффект.",
+  'agentTab.privacyLocalOnly': "Только локально: ничего не покидает устройство.",
 };

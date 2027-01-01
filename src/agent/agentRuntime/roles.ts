@@ -37,14 +37,14 @@ export interface AgentSessionDriver {
 }
 
 export type PolicyDecision =
-  | { allow: true; allowAutosave?: boolean }
+  | { allow: true; allowAutosave?: boolean; tier?: 0 | 1 | 2 | 3; approvalId?: string; actionId?: string }
   | { allow: false; needsOwner: string }
   | { allow: false; denied: string };
 
 /**
- * Checkpoint 3 insertion point: action tiers, approval prompts and the
- * action ledger wrap this hook. The 2B default allows ordinary acts and
- * gates autosaving forms to the owner.
+ * Checkpoint 3: `createPolicyHook` (policy.ts) wires this hook to the
+ * native Swift policy kernel (authority); the 2B default below remains
+ * only as a fail-closed fallback for contexts without the kernel.
  */
 export interface AgentPolicyHook {
   beforeAct(input: {

@@ -3052,4 +3052,13 @@ export const id: Record<keyof typeof en, string> = {
   'agentTab.ownerDecision': "Butuh keputusan Anda",
   'agentTab.verified': "Terverifikasi",
   'agentTab.unresolved': "Belum selesai",
+  'agentTab.approveTitle': "Setujui tindakan ini?",
+  'agentTab.approveOnce': "Setujui sekali",
+  'agentTab.reject': "Tolak",
+  'agentTab.pause': "Jeda",
+  'agentTab.stop': "Berhenti",
+  'agentTab.blockedNoOverride': "Diblokir oleh kebijakan. Tidak dapat diganti.",
+  'agentTab.unknownOutcome': "Hasil tidak diketahui. Mungkin sudah terjadi; tidak akan dicoba ulang otomatis.",
+  'agentTab.duplicateWarning': "Mengulang dapat menggandakan efek yang sudah terjadi.",
+  'agentTab.privacyLocalOnly': "Hanya lokal: tidak ada yang keluar dari perangkat ini.",
 };

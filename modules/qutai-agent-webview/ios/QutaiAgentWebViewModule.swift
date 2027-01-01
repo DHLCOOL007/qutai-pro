@@ -18,11 +18,39 @@ import Foundation
 public class QutaiAgentWebViewModule: Module {
   public func definition() -> ModuleDefinition {
     Name("QutaiAgentWebView")
-    Events("onAgentWebViewEvent")
+    Events("onAgentWebViewEvent", "onAgentPolicyEvent", "onProtectedChunk")
 
     OnStartObserving("onAgentWebViewEvent") {
       AgentWebViewSessionStore.shared.eventSink = { [weak self] payload in
         self?.sendEvent("onAgentWebViewEvent", payload)
+      }
+      AgentPolicyKernel.shared.eventSink = { [weak self] payload in
+        self?.sendEvent("onAgentPolicyEvent", payload)
+      }
+      AgentProtectedTransport.shared.chunkSink = { [weak self] payload in
+        self?.sendEvent("onProtectedChunk", payload)
+      }
+      AgentTimelineHUD.shared.onPauseResume = {
+        if AgentPolicyKernel.shared.paused {
+          AgentPolicyKernel.shared.resume()
+        } else {
+          AgentPolicyKernel.shared.pause()
+        }
+      }
+      // Startup reconciliation before new work (ordinary tasks only;
+      // private tasks never open the ledger).
+      _ = AgentLedger.shared.openIfNeeded()
+    }
+
+    OnStartObserving("onAgentPolicyEvent") {
+      AgentPolicyKernel.shared.eventSink = { [weak self] payload in
+        self?.sendEvent("onAgentPolicyEvent", payload)
+      }
+    }
+
+    OnStartObserving("onProtectedChunk") {
+      AgentProtectedTransport.shared.chunkSink = { [weak self] payload in
+        self?.sendEvent("onProtectedChunk", payload)
       }
     }
 
@@ -163,6 +191,169 @@ public class QutaiAgentWebViewModule: Module {
 
     AsyncFunction("getSessionState") { (sessionId: String, promise: Promise) in
       self.perform(.getSessionState(sessionId: sessionId), promise: promise)
+    }
+    .runOnQueue(.main)
+
+    // Checkpoint 3: policy kernel, ledger, privacy, protected transport.
+    // Swift is the authority for all four; TS mirrors for tests/UX.
+
+    AsyncFunction("policyClassifyAndAuthorize") { (descriptor: [String: Any], promise: Promise) in
+      guard let parsed = AgentPolicyDescriptor.decode(descriptor) else {
+        promise.reject("ERR_INVALID_ARGUMENT", "policyClassifyAndAuthorize needs a descriptor")
+        return
+      }
+      AgentTimelineHUD.shared.onStop = { AgentPolicyKernel.shared.stop(taskId: parsed.taskId) }
+      AgentTimelineHUD.shared.show(taskId: parsed.taskId)
+      // Ledger: propose + policy check before any authorization.
+      _ = AgentLedger.shared.propose(
+        actionId: parsed.actionId, taskId: parsed.taskId,
+        tier: agentClassify(parsed).tier.rawValue, summary: parsed.label,
+        origin: parsed.origin, recipient: parsed.recipient,
+        payloadHash: parsed.payloadHash
+      )
+      AgentPolicyKernel.shared.classifyAndAuthorize(parsed) { tier, decision, approvalId, reason in
+        _ = AgentLedger.shared.audit(
+          actionId: parsed.actionId, kind: "policy_checked", detail: "tier \(tier): \(reason)"
+        )
+        if decision == "allow" {
+          _ = AgentLedger.shared.audit(
+            actionId: parsed.actionId, kind: "authorized", detail: approvalId ?? "tier-auto"
+          )
+        } else {
+          _ = AgentLedger.shared.transition(actionId: parsed.actionId, to: .cancelled)
+        }
+        var result: [String: Any] = ["tier": tier, "decision": decision, "reason": reason]
+        if let approvalId = approvalId { result["approvalId"] = approvalId }
+        promise.resolve(result)
+      }
+    }
+    .runOnQueue(.main)
+
+    AsyncFunction("policyConsumeApproval") { (approvalId: String, descriptor: [String: Any], promise: Promise) in
+      guard let parsed = AgentPolicyDescriptor.decode(descriptor) else {
+        promise.reject("ERR_INVALID_ARGUMENT", "policyConsumeApproval needs a descriptor")
+        return
+      }
+      if let failure = AgentPolicyKernel.shared.consumeApproval(
+        approvalId: approvalId, descriptor: parsed
+      ) {
+        promise.resolve(["ok": false, "reason": failure])
+      } else {
+        promise.resolve(["ok": true])
+      }
+    }
+    .runOnQueue(.main)
+
+    AsyncFunction("policyPause") { (promise: Promise) in
+      AgentPolicyKernel.shared.pause()
+      promise.resolve(["paused": true])
+    }
+    .runOnQueue(.main)
+
+    AsyncFunction("policyResume") { (promise: Promise) in
+      AgentPolicyKernel.shared.resume()
+      promise.resolve(["paused": false])
+    }
+    .runOnQueue(.main)
+
+    AsyncFunction("policyStop") { (taskId: String, promise: Promise) in
+      AgentPolicyKernel.shared.stop(taskId: taskId)
+      promise.resolve(["stopped": true])
+    }
+    .runOnQueue(.main)
+
+    AsyncFunction("policyInvalidateApprovals") { (taskId: String, reason: String, promise: Promise) in
+      AgentPolicyKernel.shared.invalidateApprovals(taskId: taskId, reason: reason)
+      promise.resolve(["ok": true])
+    }
+    .runOnQueue(.main)
+
+    AsyncFunction("ledgerBeginDispatch") { (actionId: String, promise: Promise) in
+      // Write-ahead: false means the DISPATCHING commit failed; abort.
+      promise.resolve(["ok": AgentLedger.shared.beginDispatch(actionId: actionId)])
+    }
+    .runOnQueue(.main)
+
+    AsyncFunction("ledgerTransition") { (actionId: String, state: String, confirmation: String?, promise: Promise) in
+      guard let parsed = AgentLedgerState(rawValue: state) else {
+        promise.reject("ERR_INVALID_ARGUMENT", "Unknown ledger state")
+        return
+      }
+      promise.resolve([
+        "ok": AgentLedger.shared.transition(
+          actionId: actionId, to: parsed, confirmation: confirmation
+        )
+      ])
+    }
+    .runOnQueue(.main)
+
+    AsyncFunction("ledgerState") { (actionId: String, promise: Promise) in
+      promise.resolve(["state": AgentLedger.shared.state(actionId: actionId) ?? ""])
+    }
+    .runOnQueue(.main)
+
+    AsyncFunction("ledgerRecoveryCard") { (actionId: String, promise: Promise) in
+      promise.resolve(AgentLedger.shared.recoveryCard(actionId: actionId) ?? [:])
+    }
+    .runOnQueue(.main)
+
+    AsyncFunction("ledgerResolveUnknown") { (options: [String: Any], promise: Promise) in
+      guard let actionId = options["actionId"] as? String,
+            let outcomeRaw = options["outcome"] as? String,
+            let outcome = AgentLedgerState(rawValue: outcomeRaw),
+            let confirmation = options["confirmation"] as? String else {
+        promise.reject("ERR_INVALID_ARGUMENT", "ledgerResolveUnknown needs actionId/outcome/confirmation")
+        return
+      }
+      let warned = options["duplicateWarningShown"] as? Bool ?? false
+      promise.resolve([
+        "ok": AgentLedger.shared.resolveUnknown(
+          actionId: actionId, outcome: outcome, confirmation: confirmation,
+          duplicateWarningShown: warned
+        )
+      ])
+    }
+    .runOnQueue(.main)
+
+    AsyncFunction("protectedStoreCredential") { (provider: String, key: String, promise: Promise) in
+      // One-way into the Keychain; the value is never returned or logged.
+      promise.resolve(["ok": AgentProtectedTransport.shared.storeCredential(provider: provider, key: key)])
+    }
+    .runOnQueue(.main)
+
+    AsyncFunction("protectedHasCredential") { (provider: String, promise: Promise) in
+      promise.resolve(["ok": AgentProtectedTransport.shared.hasCredential(provider: provider)])
+    }
+    .runOnQueue(.main)
+
+    AsyncFunction("protectedDispatch") { (request: [String: Any], promise: Promise) in
+      guard let requestId = request["requestId"] as? String,
+            let taskId = request["taskId"] as? String,
+            let projectId = request["projectId"] as? String,
+            let provider = request["provider"] as? String,
+            let endpoint = request["endpoint"] as? String,
+            let body = request["body"] as? String,
+            let privacyRaw = request["privacy"] as? [String: Any] else {
+        promise.reject("ERR_INVALID_ARGUMENT", "protectedDispatch needs a full request")
+        return
+      }
+      AgentProtectedTransport.shared.dispatch(
+        requestId: requestId, taskId: taskId, projectId: projectId,
+        provider: provider, endpoint: endpoint, body: body,
+        privacy: AgentPrivacyConfig.decode(privacyRaw)
+      ) { result, error in
+        if let result = result {
+          promise.resolve(result)
+        } else {
+          promise.reject("ERR_PROTECTED_TRANSPORT", error ?? "Protected dispatch failed")
+        }
+      }
+    }
+    .runOnQueue(.main)
+
+    AsyncFunction("protectedRecordCost") { (nanos: Double, promise: Promise) in
+      AgentProtectedTransport.shared.recordCost(nanos: Int64(nanos))
+      promise.resolve(["ok": true])
     }
     .runOnQueue(.main)
 

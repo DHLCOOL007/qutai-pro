@@ -179,9 +179,21 @@ test('the closed command set agrees across Swift enum, module functions and Type
   );
   assert.deepEqual([...enumCases].sort(), [...AGENT_WEBVIEW_COMMAND_TYPES].sort());
   const asyncFunctions = [...moduleSwift.matchAll(/AsyncFunction\("(\w+)"\)/g)].map((m) => m[1]);
-  assert.deepEqual([...asyncFunctions].sort(), [...AGENT_WEBVIEW_COMMAND_TYPES].sort());
+  // Checkpoint 3 adds the policy/ledger/transport functions beside the
+  // closed session command set; nothing else may appear.
+  const checkpoint3 = [
+    'policyClassifyAndAuthorize', 'policyConsumeApproval', 'policyPause',
+    'policyResume', 'policyStop', 'policyInvalidateApprovals',
+    'ledgerBeginDispatch', 'ledgerTransition', 'ledgerState',
+    'ledgerRecoveryCard', 'ledgerResolveUnknown', 'protectedStoreCredential',
+    'protectedHasCredential', 'protectedDispatch', 'protectedRecordCost',
+  ];
+  assert.deepEqual(
+    [...asyncFunctions].sort(),
+    [...AGENT_WEBVIEW_COMMAND_TYPES, ...checkpoint3].sort(),
+  );
   assert.ok(moduleSwift.includes('View(QutaiAgentWebViewHostView.self)'));
-  assert.ok(moduleSwift.includes('Events("onAgentWebViewEvent")'));
+  assert.ok(moduleSwift.includes('Events("onAgentWebViewEvent", "onAgentPolicyEvent", "onProtectedChunk")'));
   assert.ok(tsNative.includes("requireOptionalNativeModule"));
   assert.ok(tsNative.includes('requireNativeView'));
 });

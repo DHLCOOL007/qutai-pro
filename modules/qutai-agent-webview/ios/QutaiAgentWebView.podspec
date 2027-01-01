@@ -15,6 +15,7 @@ Pod::Spec.new do |s|
 
   s.dependency 'ExpoModulesCore'
   s.frameworks = 'WebKit'
+  s.libraries = 'sqlite3'
 
   s.source_files = "**/*.{h,m,swift}"
   # The bundled isolated-world runtime, evaluated by Swift only in the

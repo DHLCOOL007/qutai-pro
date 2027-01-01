@@ -3053,4 +3053,13 @@ export const ja: Record<keyof typeof en, string> = {
   'agentTab.ownerDecision': "あなたの判断が必要です",
   'agentTab.verified': "確認済み",
   'agentTab.unresolved': "未解決",
+  'agentTab.approveTitle': "この操作を承認しますか？",
+  'agentTab.approveOnce': "一度だけ承認",
+  'agentTab.reject': "拒否",
+  'agentTab.pause': "一時停止",
+  'agentTab.stop': "停止",
+  'agentTab.blockedNoOverride': "ポリシーによりブロックされました。上書きできません。",
+  'agentTab.unknownOutcome': "結果は不明です。すでに実行された可能性があります。自動再試行はしません。",
+  'agentTab.duplicateWarning': "繰り返すと、すでに起きた効果が重複する可能性があります。",
+  'agentTab.privacyLocalOnly': "ローカルのみ：このデバイスから何も送信されません。",
 };

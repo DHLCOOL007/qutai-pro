@@ -3038,4 +3038,13 @@ export const de: Record<keyof typeof en, string> = {
   'agentTab.ownerDecision': "Ihre Entscheidung ist nötig",
   'agentTab.verified': "Verifiziert",
   'agentTab.unresolved': "Ungelöst",
+  'agentTab.approveTitle': "Diese Aktion genehmigen?",
+  'agentTab.approveOnce': "Einmal genehmigen",
+  'agentTab.reject': "Ablehnen",
+  'agentTab.pause': "Pausieren",
+  'agentTab.stop': "Stopp",
+  'agentTab.blockedNoOverride': "Durch Richtlinie blockiert. Keine Umgehung möglich.",
+  'agentTab.unknownOutcome': "Ergebnis unbekannt. Es ist möglicherweise bereits geschehen; kein automatischer Neuversuch.",
+  'agentTab.duplicateWarning': "Wiederholen könnte einen bereits eingetretenen Effekt verdoppeln.",
+  'agentTab.privacyLocalOnly': "Nur lokal: Nichts verlässt dieses Gerät.",
 };

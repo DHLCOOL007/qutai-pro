@@ -25,6 +25,9 @@ import {
   type AgentWebViewSessionState,
   type CreateAgentSessionOptions,
 } from './agentWebViewContract';
+import type { NativePolicyKernel, PolicyActionDescriptor } from './agentRuntime/policy';
+import type { ProtectedChunkEvent, ProtectedRequest } from './agentRuntime/protectedTransport';
+import { validateProtectedRequest } from './agentRuntime/protectedTransport';
 
 /**
  * The only importer of the QutaiAgentWebView native module
@@ -58,8 +61,24 @@ type NativeAgentWebViewModule = {
   verifyPostCondition(sessionId: string, check: AgentVerifyCheck): Promise<unknown>;
   scrollPage(sessionId: string, deltaY: number): Promise<unknown>;
   pressKey(sessionId: string, key: string): Promise<unknown>;
+  // Checkpoint 3 native kernel/ledger/transport (Swift authority).
+  policyClassifyAndAuthorize(descriptor: unknown): Promise<unknown>;
+  policyConsumeApproval(approvalId: string, descriptor: unknown): Promise<unknown>;
+  policyPause(): Promise<unknown>;
+  policyResume(): Promise<unknown>;
+  policyStop(taskId: string): Promise<unknown>;
+  policyInvalidateApprovals(taskId: string, reason: string): Promise<unknown>;
+  ledgerBeginDispatch(actionId: string): Promise<unknown>;
+  ledgerTransition(actionId: string, state: string, confirmation: string | null): Promise<unknown>;
+  ledgerState(actionId: string): Promise<unknown>;
+  ledgerRecoveryCard(actionId: string): Promise<unknown>;
+  ledgerResolveUnknown(options: unknown): Promise<unknown>;
+  protectedStoreCredential(provider: string, key: string): Promise<unknown>;
+  protectedHasCredential(provider: string): Promise<unknown>;
+  protectedDispatch(request: unknown): Promise<unknown>;
+  protectedRecordCost(nanos: number): Promise<unknown>;
   addListener(
-    event: 'onAgentWebViewEvent',
+    event: 'onAgentWebViewEvent' | 'onAgentPolicyEvent' | 'onProtectedChunk',
     listener: (payload: unknown) => void,
   ): { remove(): void };
 };
@@ -239,4 +258,115 @@ export function agentWebViewHostView(): ComponentType<AgentWebViewHostProps> | n
     hostView = null;
   }
   return hostView;
+}
+
+/**
+ * Checkpoint 3 native surfaces. Swift is the authority for policy,
+ * approvals, the SQLite WAL ledger and the protected transport; these are
+ * thin typed wrappers. Raw credentials go one way (into the Keychain via
+ * `protectedStoreCredential`, used once by migration) and never come back.
+ */
+
+function asRecord(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== 'object') throw new Error('Native checkpoint-3 call returned a malformed result');
+  return value as Record<string, unknown>;
+}
+
+export const nativePolicyKernel: NativePolicyKernel = {
+  async classifyAndAuthorize(descriptor: PolicyActionDescriptor) {
+    const result = asRecord(await requireNative().policyClassifyAndAuthorize(descriptor));
+    const tier = result.tier;
+    const decision = result.decision;
+    if (tier !== 0 && tier !== 1 && tier !== 2 && tier !== 3) throw new Error('Malformed policy tier');
+    if (decision !== 'allow' && decision !== 'deny' && decision !== 'needsOwner') {
+      throw new Error('Malformed policy decision');
+    }
+    return {
+      tier,
+      decision,
+      approvalId: typeof result.approvalId === 'string' ? result.approvalId : undefined,
+      reason: typeof result.reason === 'string' ? result.reason : '',
+    };
+  },
+};
+
+export async function policyConsumeApproval(approvalId: string, descriptor: PolicyActionDescriptor): Promise<boolean> {
+  return asRecord(await requireNative().policyConsumeApproval(approvalId, descriptor)).ok === true;
+}
+export async function policyPause(): Promise<void> { await requireNative().policyPause(); }
+export async function policyResume(): Promise<void> { await requireNative().policyResume(); }
+export async function policyStop(taskId: string): Promise<void> { await requireNative().policyStop(taskId); }
+export async function policyInvalidateApprovals(taskId: string, reason: string): Promise<void> {
+  await requireNative().policyInvalidateApprovals(taskId, reason);
+}
+/** Write-ahead gate: false means the DISPATCHING commit failed; abort. */
+export async function ledgerBeginDispatch(actionId: string): Promise<boolean> {
+  return asRecord(await requireNative().ledgerBeginDispatch(actionId)).ok === true;
+}
+export async function ledgerTransition(actionId: string, state: string, confirmation: string | null = null): Promise<boolean> {
+  return asRecord(await requireNative().ledgerTransition(actionId, state, confirmation)).ok === true;
+}
+export async function ledgerState(actionId: string): Promise<string> {
+  const state = asRecord(await requireNative().ledgerState(actionId)).state;
+  return typeof state === 'string' ? state : '';
+}
+export async function ledgerRecoveryCard(actionId: string): Promise<Record<string, unknown>> {
+  return asRecord(await requireNative().ledgerRecoveryCard(actionId));
+}
+export async function ledgerResolveUnknown(options: {
+  actionId: string; outcome: string; confirmation: string; duplicateWarningShown: boolean;
+}): Promise<boolean> {
+  return asRecord(await requireNative().ledgerResolveUnknown(options)).ok === true;
+}
+/** Migration only: hand an existing key to the Keychain once. */
+export async function protectedStoreCredential(provider: string, key: string): Promise<boolean> {
+  return asRecord(await requireNative().protectedStoreCredential(provider, key)).ok === true;
+}
+export async function protectedHasCredential(provider: string): Promise<boolean> {
+  return asRecord(await requireNative().protectedHasCredential(provider)).ok === true;
+}
+export function subscribeProtectedChunks(listener: (event: ProtectedChunkEvent) => void): { remove(): void } {
+  if (!native) return { remove() {} };
+  return native.addListener('onProtectedChunk', (payload) => {
+    const record = payload as Partial<ProtectedChunkEvent> | null;
+    if (record && typeof record.requestId === 'string' && typeof record.seq === 'number') {
+      listener({
+        requestId: record.requestId, seq: record.seq,
+        base64: typeof record.base64 === 'string' ? record.base64 : '',
+        done: record.done === true,
+      });
+    }
+  });
+}
+export function subscribeAgentPolicyEvents(
+  listener: (event: { kind: string; entry?: string; paused?: boolean; stopped?: boolean }) => void,
+): { remove(): void } {
+  if (!native) return { remove() {} };
+  return native.addListener('onAgentPolicyEvent', (payload) => {
+    const record = payload as Record<string, unknown> | null;
+    if (record && typeof record.kind === 'string') {
+      listener({
+        kind: record.kind,
+        entry: typeof record.entry === 'string' ? record.entry : undefined,
+        paused: record.paused === true,
+        stopped: record.stopped === true,
+      });
+    }
+  });
+}
+/**
+ * Dispatch a protected request through the Swift gateway. The body is
+ * validated in TS and re-checked in Swift on the final bytes; no key is
+ * present on this side at any point.
+ */
+export async function protectedDispatch(requestId: string, req: ProtectedRequest): Promise<{ status: number }> {
+  validateProtectedRequest(req);
+  const result = asRecord(await requireNative().protectedDispatch({
+    requestId, taskId: req.taskId, projectId: req.projectId, provider: req.provider,
+    endpoint: req.endpoint, body: req.body, privacy: req.privacy,
+  }));
+  return { status: typeof result.status === 'number' ? result.status : 0 };
+}
+export async function protectedRecordCost(nanos: number): Promise<void> {
+  await requireNative().protectedRecordCost(nanos);
 }

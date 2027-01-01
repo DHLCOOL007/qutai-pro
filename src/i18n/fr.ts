@@ -3052,4 +3052,13 @@ export const fr: Record<keyof typeof en, string> = {
   'agentTab.ownerDecision': "Votre décision est requise",
   'agentTab.verified': "Vérifié",
   'agentTab.unresolved': "Non résolu",
+  'agentTab.approveTitle': "Approuver cette action ?",
+  'agentTab.approveOnce': "Approuver une fois",
+  'agentTab.reject': "Refuser",
+  'agentTab.pause': "Pause",
+  'agentTab.stop': "Arrêter",
+  'agentTab.blockedNoOverride': "Bloqué par la politique. Aucun contournement possible.",
+  'agentTab.unknownOutcome': "Résultat inconnu. Cela a peut-être déjà eu lieu ; aucun nouvel essai automatique.",
+  'agentTab.duplicateWarning': "Répéter pourrait dupliquer un effet déjà produit.",
+  'agentTab.privacyLocalOnly': "Local uniquement : rien ne quitte cet appareil.",
 };

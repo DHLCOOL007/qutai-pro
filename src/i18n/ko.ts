@@ -3051,4 +3051,13 @@ export const ko: Record<keyof typeof en, string> = {
   'agentTab.ownerDecision': "결정이 필요합니다",
   'agentTab.verified': "확인됨",
   'agentTab.unresolved': "미해결",
+  'agentTab.approveTitle': "이 작업을 승인하시겠습니까?",
+  'agentTab.approveOnce': "한 번만 승인",
+  'agentTab.reject': "거부",
+  'agentTab.pause': "일시 중지",
+  'agentTab.stop': "중지",
+  'agentTab.blockedNoOverride': "정책에 의해 차단되었습니다. 재정의할 수 없습니다.",
+  'agentTab.unknownOutcome': "결과를 알 수 없습니다. 이미 발생했을 수 있으며 자동으로 재시도하지 않습니다.",
+  'agentTab.duplicateWarning': "반복하면 이미 발생한 효과가 중복될 수 있습니다.",
+  'agentTab.privacyLocalOnly': "로컬 전용: 이 기기를 벗어나는 것이 없습니다.",
 };

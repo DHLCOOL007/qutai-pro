@@ -3053,4 +3053,13 @@ export const ptBR: Record<keyof typeof en, string> = {
   'agentTab.ownerDecision': "Precisa da sua decisão",
   'agentTab.verified': "Verificado",
   'agentTab.unresolved': "Não resolvido",
+  'agentTab.approveTitle': "Aprovar esta ação?",
+  'agentTab.approveOnce': "Aprovar uma vez",
+  'agentTab.reject': "Rejeitar",
+  'agentTab.pause': "Pausar",
+  'agentTab.stop': "Parar",
+  'agentTab.blockedNoOverride': "Bloqueado pela política. Não pode ser substituído.",
+  'agentTab.unknownOutcome': "Resultado desconhecido. Pode já ter acontecido; não será repetido automaticamente.",
+  'agentTab.duplicateWarning': "Repetir pode duplicar um efeito que já aconteceu.",
+  'agentTab.privacyLocalOnly': "Somente local: nada sai deste dispositivo.",
 };
