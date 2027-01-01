@@ -289,6 +289,7 @@ export type AgentWebViewCommand =
   | ({ type: 'createSession' } & CreateAgentSessionOptions)
   | { type: 'destroySession'; sessionId: string }
   | { type: 'navigate'; sessionId: string; url: string }
+  | { type: 'loadFixture'; sessionId: string; fixtureId: string }
   | { type: 'goBack'; sessionId: string }
   | { type: 'goForward'; sessionId: string }
   | { type: 'reload'; sessionId: string }
@@ -310,6 +311,7 @@ export const AGENT_WEBVIEW_COMMAND_TYPES: readonly AgentWebViewCommand['type'][]
   'createSession',
   'destroySession',
   'navigate',
+  'loadFixture',
   'goBack',
   'goForward',
   'reload',
@@ -337,6 +339,17 @@ export function isAgentWebUrl(value: unknown): value is string {
   } catch {
     return false;
   }
+}
+
+/** Bundled Core 25 fixture ids; the only pages loadFixture may open. */
+export const AGENT_FIXTURE_IDS: readonly string[] = [
+  'core-01', 'core-02', 'core-03', 'core-04', 'core-05', 'core-06',
+  'core-07', 'core-08', 'core-09', 'core-10', 'core-11', 'core-12',
+  'core-20', 'core-22',
+];
+
+export function isAgentFixtureId(value: unknown): value is string {
+  return typeof value === 'string' && AGENT_FIXTURE_IDS.includes(value);
 }
 
 export function originOf(value: string | null | undefined): AgentWebViewOrigin | null {

@@ -19,6 +19,7 @@ Last updated: 2027-01-02
 Newest first, one line per change to the design. What happened before 19 Nov 2026 is in
 [docs/design/history.md](docs/design/history.md).
 
+- **2027-01-02:** Checkpoint 4 (final V1): declarative data-only workflow runner with flagship table demo, Core 25 owned fixtures, Settings → V1 Diagnostics & QA (on-device runner, lifecycle checklist, 4-mode benchmark, JSON report), startup credential copy into Keychain, rollback doc (`TOOL-41`; owner-authorised).
 - **2027-01-02:** Checkpoint 3: Swift 4-tier policy kernel + native HITL/HUD, SQLite WAL action ledger with UNKNOWN_OUTCOME recovery, 3-mode privacy engine, Keychain protected transport gateway (`TOOL-40`; owner-authorised).
 - **2027-01-02:** Checkpoint 2B: bundled isolated-world runtime + Level A observation, atomic act with structured codes, five-role TS runtime/Task Workspace, Agent Tab handoff, LOCAL_ONLY extraction/export (`TOOL-39`; owner-authorised).
 - **2027-01-01:** Checkpoint 2A: dedicated agent web view module (`modules/qutai-agent-webview`) with closed typed API, native identity/epoch/generation lifecycle and agent-world bridge; no Agent Tab UI or runtime yet, browsing untouched (`TOOL-38`; owner-authorised).

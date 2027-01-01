@@ -63,6 +63,7 @@ import { LegalScreen } from './LegalScreen';
 import { LicencesScreen } from './LicencesScreen';
 import { ShortcutsScreen } from './ShortcutsScreen';
 import { MemoryScreen } from './MemoryScreen';
+import { V1DiagnosticsScreen } from './V1DiagnosticsScreen';
 import { TasksScreen } from './TasksScreen';
 import type { SavedTask } from '../storage/savedTasks';
 import { FilterListsScreen } from './FilterListsScreen';
@@ -258,6 +259,7 @@ function SettingsPages({
     search: t('settings.search'),
     backup: t('backup.section'),
     about: t('settings.about'),
+    diagnostics: t('qa.title'),
   };
 
   return (
@@ -370,6 +372,12 @@ function SettingsPages({
                 title={t('settings.about')}
                 summary={t('settings.aboutSummary')}
                 onPress={() => setPage('about')}
+              />
+              <SectionRow
+                icon="shield"
+                title={t('qa.title')}
+                summary={t('qa.summary')}
+                onPress={() => setPage('diagnostics')}
                 last
               />
             </View>
@@ -844,6 +852,8 @@ function SettingsPages({
             {serverBackupEnabled && <ServerBackupSection onRestore={setBackupJob} />}
           </>
         )}
+
+        {page === 'diagnostics' && <V1DiagnosticsScreen />}
 
         {page === 'about' && (
           <>

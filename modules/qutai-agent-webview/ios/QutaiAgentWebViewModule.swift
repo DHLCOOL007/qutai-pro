@@ -95,6 +95,11 @@ public class QutaiAgentWebViewModule: Module {
     }
     .runOnQueue(.main)
 
+    AsyncFunction("loadFixture") { (sessionId: String, fixtureId: String, promise: Promise) in
+      self.perform(.loadFixture(sessionId: sessionId, fixtureId: fixtureId), promise: promise)
+    }
+    .runOnQueue(.main)
+
     AsyncFunction("goBack") { (sessionId: String, promise: Promise) in
       self.perform(.goBack(sessionId: sessionId), promise: promise)
     }

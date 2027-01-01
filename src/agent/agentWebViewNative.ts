@@ -45,6 +45,7 @@ type NativeAgentWebViewModule = {
   createSession(options: CreateAgentSessionOptions): Promise<unknown>;
   destroySession(sessionId: string): Promise<unknown>;
   navigate(sessionId: string, url: string): Promise<unknown>;
+  loadFixture(sessionId: string, fixtureId: string): Promise<unknown>;
   goBack(sessionId: string): Promise<unknown>;
   goForward(sessionId: string): Promise<unknown>;
   reload(sessionId: string): Promise<unknown>;
@@ -121,6 +122,12 @@ export function destroyAgentSession(sessionId: string): Promise<AgentWebViewSess
 
 export function navigateAgentSession(sessionId: string, url: string): Promise<AgentWebViewSessionState> {
   return state(requireNative().navigate(sessionId, url));
+}
+
+/** Load a bundled Core 25 fixture by id. No HTML or URL crosses from JS:
+ * Swift owns the fixture resources and refuses unknown ids. */
+export function loadAgentFixture(sessionId: string, fixtureId: string): Promise<AgentWebViewSessionState> {
+  return state(requireNative().loadFixture(sessionId, fixtureId));
 }
 
 export function agentSessionGoBack(sessionId: string): Promise<AgentWebViewSessionState> {

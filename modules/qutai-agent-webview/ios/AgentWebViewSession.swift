@@ -39,6 +39,9 @@ final class AgentWebViewSession: NSObject {
   private var committedOrigin: AgentWebViewOrigin?
   private var lastCommittedUrl: String?
   private var lastRouteUrl: String?
+  /// Bundled fixture currently loaded (Checkpoint 4 QA), if any. Owner
+  /// resume after process death reloads the fixture, never the network.
+  private var lastFixtureId: String?
   private var droppedBridgeMessages = 0
   private var processTerminated = false
   private(set) var runtimeInstalled = false
@@ -150,6 +153,7 @@ final class AgentWebViewSession: NSObject {
     committedOrigin = nil
     lastCommittedUrl = nil
     lastRouteUrl = nil
+    lastFixtureId = nil
     agentWorld = nil
     webView = nil
     dataStore = nil
@@ -259,8 +263,12 @@ final class AgentWebViewSession: NSObject {
     pauseReason = nil
     identity.observationId = nil
     emit(.resumed)
-    if wasTerminated, let last = lastCommittedUrl, let url = URL(string: last) {
-      webView?.load(URLRequest(url: url))
+    if wasTerminated {
+      if let fixtureId = lastFixtureId {
+        loadFixture(fixtureId: fixtureId)
+      } else if let last = lastCommittedUrl, let url = URL(string: last) {
+        webView?.load(URLRequest(url: url))
+      }
     }
   }
 
@@ -285,7 +293,22 @@ final class AgentWebViewSession: NSObject {
   var isPaused: Bool { pauseReason != nil }
 
   func navigate(to url: URL) {
+    lastFixtureId = nil
     webView?.load(URLRequest(url: url))
+  }
+
+  /// Load a bundled Core 25 fixture by allowlisted id (Checkpoint 4).
+  /// Returns false for an unknown id or missing resource; the caller
+  /// reports ERR_FIXTURE_UNAVAILABLE. No markup or URL comes from JS.
+  @discardableResult
+  func loadFixture(fixtureId: String) -> Bool {
+    guard let html = AgentFixtures.html(fixtureId: fixtureId),
+          let baseUrl = AgentFixtures.baseUrl(fixtureId: fixtureId) else {
+      return false
+    }
+    lastFixtureId = fixtureId
+    webView?.loadHTMLString(html, baseURL: baseUrl)
+    return true
   }
 
   func goBack() { webView?.goBack() }
@@ -874,6 +897,15 @@ final class AgentWebViewSessionStore {
         throw AgentWebViewError.coded("ERR_INVALID_URL", "Only http(s) URLs may load")
       }
       session.navigate(to: url)
+      return session.stateDictionary()
+
+    case let .loadFixture(sessionId, fixtureId):
+      let session = try activeSession(sessionId)
+      guard session.loadFixture(fixtureId: fixtureId) else {
+        throw AgentWebViewError.coded(
+          "ERR_FIXTURE_UNAVAILABLE", "Unknown or missing bundled fixture"
+        )
+      }
       return session.stateDictionary()
 
     case let .goBack(sessionId):

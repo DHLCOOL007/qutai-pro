@@ -21,7 +21,7 @@ Pod::Spec.new do |s|
   # The bundled isolated-world runtime, evaluated by Swift only in the
   # agent content world; never exported to React Native.
   s.resource_bundles = {
-    'QutaiAgentWebViewResources' => ['Resources/*.js']
+    'QutaiAgentWebViewResources' => ['Resources/*.js', 'Resources/fixtures/*.html']
   }
   s.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES',

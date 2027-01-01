@@ -250,6 +250,7 @@ import { idleView, stripVisible, workingStep, type WorkingEvent, type WorkingVie
 import { deleteOrphanChats, loadChat, savedAttachmentIds, storeChat } from './src/storage/chat';
 import { loadRecentlyClosed, loadSession, Session } from './src/storage/session';
 import { DEFAULT_SETTINGS, loadSettings, saveSettings, Settings, ThemeSetting, barPosition } from './src/storage/settings';
+import { startCredentialMigration } from './src/agent/credentialMigrationStartup';
 import { holdSplash } from './src/ui/launch';
 import { darkPalette, lightPalette } from './src/ui/theme';
 import { usePersistSession } from './src/storage/usePersistSession';
@@ -347,6 +348,10 @@ export default function App() {
     // Settings come first too, so a locked app never shows its tabs before the lock screen.
     const settings = loadSettings().catch(() => DEFAULT_SETTINGS);
     Promise.all([settings, AccessibilityInfo.isReduceMotionEnabled().catch(() => false)]).then(([s, reduceMotion]) => {
+      // Checkpoint 4: copy protected-provider keys into the native
+      // Keychain once (legacy SecureStore copy kept; see
+      // src/agent/agentRuntime/credentialMigration.ts).
+      startCredentialMigration(s);
       applyTheme(s.theme);
       const intro: IntroVariant = s.appLock
         ? 'plain'

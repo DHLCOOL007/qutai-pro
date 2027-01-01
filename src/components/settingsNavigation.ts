@@ -19,7 +19,8 @@ export type SettingsPage =
   | 'language'
   | 'search'
   | 'backup'
-  | 'about';
+  | 'about'
+  | 'diagnostics';
 
 /** The AI fields of the settings, as the Assistant page edits them before Save. */
 export const pickAi = (s: Settings) => ({

@@ -219,7 +219,7 @@ test('identity carries every required field on both sides', () => {
 test('2B runtime is bundled as a podspec resource and never exported to TypeScript', () => {
   const podspec = read(join(moduleDir, 'ios/QutaiAgentWebView.podspec'));
   assert.ok(podspec.includes('s.resource_bundles'));
-  assert.ok(podspec.includes("'QutaiAgentWebViewResources' => ['Resources/*.js']"));
+  assert.ok(podspec.includes("'QutaiAgentWebViewResources' => ['Resources/*.js', 'Resources/fixtures/*.html']"));
   const runtimeJs = read(join(moduleDir, 'ios/Resources/qutai-agent-runtime.js'));
   assert.ok(runtimeJs.includes('__qutaiAgentRuntime'));
   assert.ok(runtimeJs.includes('ERR_OCCLUDED') && runtimeJs.includes('ERR_OPAQUE_SURFACE'));

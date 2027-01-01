@@ -16,6 +16,7 @@ import { dirname, join } from 'node:path';
 import { mkdirSync } from 'node:fs';
 import { SUITES, filesOf } from './suites.mjs';
 import { COVERAGE_DIR, coverageArgs, summarise } from './coverage.mjs';
+import { parseTestSummary } from './summary.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const args = process.argv.slice(2);
@@ -55,8 +56,8 @@ function run(name) {
     child.stdout?.on('data', (d) => (out += d));
     child.stderr?.on('data', (d) => (out += d));
     child.on('close', (code) => {
-      const count = (word) => Number(new RegExp(`^ℹ ${word} (\\d+)`, 'm').exec(out)?.[1] ?? 0);
-      resolve({ name, ok: code === 0, pass: count('pass'), fail: count('fail'), ms: Date.now() - started, out });
+      const summary = parseTestSummary(out);
+      resolve({ name, ok: code === 0, pass: summary.pass, fail: summary.fail, ms: Date.now() - started, out });
     });
   });
 }

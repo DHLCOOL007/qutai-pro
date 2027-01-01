@@ -237,6 +237,7 @@ enum AgentWebViewCommand {
   case createSession(taskId: String, tabId: String, dataStore: AgentWebViewDataStoreKind, initialUrl: String?)
   case destroySession(sessionId: String)
   case navigate(sessionId: String, url: String)
+  case loadFixture(sessionId: String, fixtureId: String)
   case goBack(sessionId: String)
   case goForward(sessionId: String)
   case reload(sessionId: String)
