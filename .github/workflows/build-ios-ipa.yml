@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: macos-15  # pinned (Phase 1): Expo SDK 58 / RN 0.88 need Xcode 16+; macos-15 image carries it, macos-latest floats
     timeout-minutes: 120
     env:
       EXPO_PUBLIC_PRO_MODE: "off"
@@ -34,8 +34,32 @@ jobs:
       - name: Install dependencies (applies patches/ via postinstall)
         run: npm ci
 
+      - name: Log Xcode version
+        run: xcodebuild -version && xcode-select -p
+
       - name: Typecheck
         run: npx tsc --noEmit
+
+      - name: Server-free test suites
+        run: npm test
+
+      - name: Phase 1 grep guards (production code)
+        run: |
+          set -euo pipefail
+          test ! -e remote/watch_chart_signal.js
+          test ! -d remote
+          if grep -rnE 'watch_chart_signal|remoteWatcher|click_at|autoApproveTrustedDomains' src/ App.tsx; then
+            echo "ERROR: removed Phase 1 surface reappeared in production code"; exit 1
+          fi
+          # eval( only as Skia SkSL image.eval in filterRender.ts; new Function only inside pdfjs bundle.
+          if grep -rn 'eval(' src/ App.tsx --include='*.ts' --include='*.tsx' | grep -v 'src/device/filterRender.ts' | grep -v 'image.eval'; then
+            echo "ERROR: eval( outside Skia SkSL"; exit 1
+          fi
+          if grep -rn 'new Function' src/ App.tsx --include='*.ts' --include='*.tsx'; then
+            echo "ERROR: new Function in production code (pdfjs JSON bundle excluded)"; exit 1
+          fi
+          grep -q 'EXPO_PUBLIC_PRO_MODE: "off"' .github/workflows/build-ios-ipa.yml
+          echo "grep guards OK"
 
       - name: Expo prebuild iOS (own-key, pro mode off)
         run: QUTAI_STORE_PACKAGE=1 EXPO_PUBLIC_PRO_MODE=off npx expo prebuild --platform ios --clean --non-interactive
@@ -43,9 +67,18 @@ jobs:
       - name: Point Xcode JS bundling at Node
         run: echo "export NODE_BINARY=$(command -v node)" > ios/.xcode.env.local
 
-      - name: Show generated entitlements (must be free-sideload safe)
+      - name: Assert entitlements free-sideload safe + bundle ID
         run: |
-          find ios -name "*.entitlements" -maxdepth 3 -print -exec cat {} \; || true
+          set -euo pipefail
+          PAID='aps-environment|com.apple.developer|com.apple.security.application-groups|keychain-access-groups'
+          FOUND=0
+          for f in $(find ios -name "*.entitlements" -maxdepth 3 -not -path "*/Pods/*"); do
+            FOUND=1; echo "== $f"; cat "$f"
+            if grep -E "$PAID" "$f"; then echo "ERROR: paid entitlement survived in $f"; exit 1; fi
+          done
+          if [ "$FOUND" = 0 ]; then echo "ERROR: no .entitlements generated"; exit 1; fi
+          grep -q 'PRODUCT_BUNDLE_IDENTIFIER = "com.dhl.qutai.pro"' ios/*.xcodeproj/project.pbxproj
+          echo "entitlements + bundle ID OK"
 
       - name: CocoaPods install
         run: cd ios && pod install
