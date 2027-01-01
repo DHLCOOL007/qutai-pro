@@ -1,0 +1,19 @@
+<!doctype html>
+<html><head><title>Controls</title></head><body>
+<h1>Settings</h1>
+<form action="/save" method="post">
+  <label for="email">Email address</label>
+  <input id="email" type="email" value="a@example.com" data-x="10" data-y="60" data-w="200" data-h="40">
+  <label for="pw">Password</label>
+  <input id="pw" type="password" value="secret123" data-x="10" data-y="110" data-w="200" data-h="40">
+  <label><input id="news" type="checkbox" checked data-x="10" data-y="160" data-w="24" data-h="24"> Newsletter</label>
+  <button type="submit" data-x="10" data-y="200" data-w="120" data-h="44">Save changes</button>
+  <button type="button" disabled data-x="140" data-y="200" data-w="120" data-h="44">Delete account</button>
+</form>
+<button aria-expanded="false" aria-controls="drawer" data-toggle-expanded="1" data-x="10" data-y="260" data-w="140" data-h="44">Open filters</button>
+<div id="drawer" hidden><button data-x="10" data-y="320" data-w="100" data-h="40">Apply</button></div>
+<a href="/next" data-x="10" data-y="380" data-w="100" data-h="30">Next page</a>
+<button style="display:none">Hidden button</button>
+<canvas aria-label="Chart" data-x="10" data-y="430" data-w="200" data-h="100"></canvas>
+<iframe title="Payment" src="https://pay.example.net/frame" data-x="10" data-y="550" data-w="200" data-h="80"></iframe>
+</body></html>

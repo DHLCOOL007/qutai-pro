@@ -71,11 +71,33 @@ test('events parse with proposal payloads; unknown kinds are dropped', () => {
   assert.equal(parseEvent({ kind: 'stateChanged' }), null);
 });
 
-test('observation stub requires a minted observation id', () => {
-  const obs = parseObservation({ ...state, kind: 'stub', capturedAt: '2027-01-01T00:00:00Z' });
-  assert.equal(obs?.observationId, 'obs-1');
-  assert.equal(parseObservation({ ...state, observationId: null, kind: 'stub', capturedAt: 'x' }), null);
-  assert.equal(parseObservation({ ...state, kind: 'snapshot', capturedAt: 'x' }), null);
+test('Level A observation requires a minted id and a bounded ref tree', () => {
+  const levelA = {
+    ...state,
+    kind: 'levelA',
+    capturedAt: '2027-01-02T00:00:00Z',
+    href: 'https://example.com/path',
+    refs: [
+      {
+        refId: 'r1', role: 'button', name: 'Save',
+        state: { disabled: false, checked: null, expanded: null, selected: null, value: null, required: false, readOnly: false },
+        bounds: { x: 0, y: 0, width: 100, height: 40 },
+        inViewport: true, form: null, nearbyLabel: '', href: null,
+      },
+    ],
+    truncated: false,
+    totalVisible: 1,
+    opaqueSurfaces: [{ kind: 'canvas', name: 'Chart', bounds: { x: 0, y: 0, width: 10, height: 10 } }],
+    loading: { readyState: 'complete', busyCount: 0 },
+  };
+  const obs = parseObservation(levelA);
+  assert.equal(obs?.kind, 'levelA');
+  assert.equal(obs?.refs[0].name, 'Save');
+  assert.equal(obs?.opaqueSurfaces[0].kind, 'canvas');
+  assert.equal(parseObservation({ ...levelA, observationId: null }), null);
+  assert.equal(parseObservation({ ...levelA, kind: 'stub' }), null);
+  assert.equal(parseObservation({ ...levelA, refs: Array.from({ length: 251 }, () => levelA.refs[0]) }), null);
+  assert.equal(parseObservation({ ...levelA, refs: [{ refId: 'r1' }] }), null);
 });
 
 test('freshness: same identity fresh, older generation/epoch stale, newer ahead, other session stale', () => {

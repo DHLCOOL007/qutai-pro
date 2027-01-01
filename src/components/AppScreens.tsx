@@ -8,6 +8,7 @@ import type { ClearOptions } from '../storage/clearData';
 import type { SavedTask } from '../storage/savedTasks';
 import type { Settings, SettingsPatch } from '../storage/settings';
 import type { SitePermissionStore } from '../storage/sitePermissions';
+import { AgentTabScreen } from './AgentTabScreen';
 import { CookiesScreen } from './CookiesScreen';
 import { DownloadsScreen } from './DownloadsScreen';
 import { LibraryScreen, type LibraryTab } from './LibraryScreen';
@@ -32,6 +33,7 @@ export type OpenScreen =
   | { kind: 'myApps' }
   | { kind: 'sites' }
   | { kind: 'cookies'; tab: Tab }
+  | { kind: 'agentTab'; tab: Tab }
   | { kind: 'downloads' }
   | { kind: 'offline' }
   | { kind: 'scanner' }
@@ -93,6 +95,7 @@ export function AppScreens({
   const library = screenOf(screen, 'library');
   const sent = screenOf(screen, 'sent');
   const cookies = screenOf(screen, 'cookies');
+  const agentTab = screenOf(screen, 'agentTab');
   const tasks = screenOf(screen, 'tasks');
   return (
     <>
@@ -116,6 +119,7 @@ export function AppScreens({
         }}
       />
       <CookiesScreen tab={cookies?.tab ?? null} onClose={() => close('cookies')} />
+      <AgentTabScreen tab={agentTab?.tab ?? null} onClose={() => close('agentTab')} />
       <MyAppsScreen
         visible={screen?.kind === 'myApps'}
         dark={darkMode}

@@ -41,9 +41,20 @@ test('autolinking config and podspec follow the existing local-module pattern', 
   assert.ok(moduleSwift.includes('Name("QutaiAgentWebView")'));
 });
 
-test('zero script-string API exports in module Swift or TypeScript', () => {
+test('zero script-string API exports; JS evaluation is confined to AgentRuntime.swift', () => {
+  const runtimeSwift = read(join(moduleDir, 'ios/AgentRuntime.swift'));
+  for (const file of swiftFiles) {
+    if (file === 'AgentRuntime.swift') continue;
+    const source = read(join(moduleDir, 'ios', file));
+    assert.ok(!source.includes('evaluateJavaScript'), `${file} must not evaluate JavaScript`);
+    assert.ok(!source.includes('callAsyncJavaScript'), `${file} must not dispatch JavaScript`);
+  }
+  // The one evaluator only ever runs the bundled runtime source or the
+  // fixed dispatch body with typed arguments.
+  assert.ok(runtimeSwift.includes('__qutaiAgentRuntime.dispatch(payload)'));
+  assert.ok(runtimeSwift.includes('WKUserScript'));
+  assert.ok(runtimeSwift.includes('forMainFrameOnly: true'));
   for (const [name, source] of [
-    ['swift', swift],
     ['contract', tsContract],
     ['native', tsNative],
     ['host', tsHost],
@@ -76,7 +87,8 @@ test('bridge validation checks web view, world, main frame, origin and stamped i
     'body["sessionId"]',
     'body["documentEpoch"]',
     'body["activeGeneration"]',
-    'RUNTIME_NOT_INSTALLED',
+    'mutationNotice',
+    'ERR_BRIDGE_KIND',
   ]) {
     assert.ok(session.includes(needle), `bridge validation missing: ${needle}`);
   }
@@ -189,5 +201,39 @@ test('identity carries every required field on both sides', () => {
   ]) {
     assert.ok(swift.includes(field), `Swift identity missing ${field}`);
     assert.ok(tsContract.includes(field), `TS identity missing ${field}`);
+  }
+});
+
+test('2B runtime is bundled as a podspec resource and never exported to TypeScript', () => {
+  const podspec = read(join(moduleDir, 'ios/QutaiAgentWebView.podspec'));
+  assert.ok(podspec.includes('s.resource_bundles'));
+  assert.ok(podspec.includes("'QutaiAgentWebViewResources' => ['Resources/*.js']"));
+  const runtimeJs = read(join(moduleDir, 'ios/Resources/qutai-agent-runtime.js'));
+  assert.ok(runtimeJs.includes('__qutaiAgentRuntime'));
+  assert.ok(runtimeJs.includes('ERR_OCCLUDED') && runtimeJs.includes('ERR_OPAQUE_SURFACE'));
+  assert.ok(runtimeJs.includes('elementsFromPoint'));
+  // No coordinate fallback and no DOM attribute writes for refs.
+  assert.ok(!runtimeJs.includes('setAttribute'), 'runtime must not write DOM attributes');
+  for (const source of [tsContract, tsNative, tsHost]) {
+    assert.ok(!source.includes('qutai-agent-runtime'), 'runtime source is never exported to RN');
+    assert.ok(!source.includes('__qutaiAgentRuntime'));
+  }
+  // Session installs the runtime in the agent world and dispatches typed payloads.
+  assert.ok(session.includes('AgentRuntime.install'));
+  assert.ok(session.includes('AgentRuntime.dispatch'));
+  assert.ok(!swift.includes('RUNTIME_NOT_INSTALLED'));
+});
+
+test('2B commands exist on all three sides with structured error codes', () => {
+  for (const command of ['actOnRef', 'extractPage', 'verifyPostCondition', 'scrollPage', 'pressKey']) {
+    assert.ok(AGENT_WEBVIEW_COMMAND_TYPES.includes(command as never), `TS missing ${command}`);
+    assert.ok(moduleSwift.includes(`AsyncFunction("${command}")`), `module missing ${command}`);
+  }
+  for (const code of [
+    'ERR_STALE_EPOCH', 'ERR_STALE_OBSERVATION', 'ERR_NODE_DETACHED', 'ERR_OCCLUDED',
+    'ERR_DISABLED', 'ERR_OPAQUE_SURFACE', 'ERR_UNRESOLVED_TARGET', 'ERR_AUTOSAVE_GATE',
+  ]) {
+    assert.ok(swift.includes(code), `Swift missing ${code}`);
+    assert.ok(tsContract.includes(code), `TS contract missing ${code}`);
   }
 });

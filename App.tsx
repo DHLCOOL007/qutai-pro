@@ -35,6 +35,7 @@ import {
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { runAgent } from './src/agent/runAgent';
+import { agentTabAvailable } from './src/agent/agentRuntime/agentTab';
 import { actionErrorText } from './src/agent/stepLine';
 import { Conversation } from './src/chat/Conversation';
 import { listShareables, type ShareApp, type ShareOffer } from './src/chat/shareable';
@@ -1515,6 +1516,18 @@ function BrowserApp({
       onPress: () => runAction(() => shareLink(tab)),
     },
     // No "Copy link" here: the share sheet has it (UI-51).
+    // Dedicated Agent Tab handoff (Checkpoint 2B): the ordinary tab is
+    // untouched; the agent gets its own foreground Swift session. iOS
+    // only, and only for http(s) pages.
+    ...(agentTabAvailable() && !onNewTab && /^https?:\/\//i.test(tab.url)
+      ? [
+          {
+            icon: 'assistant' as const,
+            label: t('menu.runAgent'),
+            onPress: () => openScreen({ kind: 'agentTab', tab: tab }),
+          },
+        ]
+      : []),
     {
       icon: 'find',
       label: t('menu.find'),

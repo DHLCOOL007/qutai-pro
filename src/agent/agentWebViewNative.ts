@@ -5,9 +5,19 @@ import type { ViewProps } from 'react-native';
 import {
   AGENT_WEBVIEW_HOST_VIEW_NAME,
   AGENT_WEBVIEW_MODULE_NAME,
+  parseActResult,
   parseEvent,
+  parseExtractResult,
   parseObservation,
   parseSessionState,
+  parseVerifyResult,
+  type AgentActRequest,
+  type AgentExtractRequest,
+  type AgentExtractResult,
+  type AgentPressKey,
+  type AgentRuntimeResult,
+  type AgentVerifyCheck,
+  type AgentVerifyResult,
   type AgentWebViewEvent,
   type AgentWebViewLifecycleSignal,
   type AgentWebViewObservation,
@@ -18,7 +28,7 @@ import {
 
 /**
  * The only importer of the QutaiAgentWebView native module
- * (modules/qutai-agent-webview). iOS only in Checkpoint 2A: elsewhere, or
+ * (modules/qutai-agent-webview). iOS only: elsewhere, or
  * in a build without the module, every call reports unavailable instead of
  * throwing at import time. Ordinary and private browsing
  * (react-native-webview) are untouched by this module.
@@ -43,6 +53,11 @@ type NativeAgentWebViewModule = {
   setPageZoom(sessionId: string, zoom: number): Promise<unknown>;
   signalLifecycle(sessionId: string, signal: string): Promise<unknown>;
   getSessionState(sessionId: string): Promise<unknown>;
+  actOnRef(sessionId: string, request: AgentActRequest): Promise<unknown>;
+  extractPage(sessionId: string, request: AgentExtractRequest): Promise<unknown>;
+  verifyPostCondition(sessionId: string, check: AgentVerifyCheck): Promise<unknown>;
+  scrollPage(sessionId: string, deltaY: number): Promise<unknown>;
+  pressKey(sessionId: string, key: string): Promise<unknown>;
   addListener(
     event: 'onAgentWebViewEvent',
     listener: (payload: unknown) => void,
@@ -144,6 +159,46 @@ export function signalAgentLifecycle(
 
 export function getAgentSessionState(sessionId: string): Promise<AgentWebViewSessionState> {
   return state(requireNative().getSessionState(sessionId));
+}
+
+/** One atomic act on one observed ref. Structured failure codes resolve,
+ * they do not throw; only session/paused errors reject. */
+export async function actOnAgentRef(sessionId: string, request: AgentActRequest): Promise<AgentRuntimeResult> {
+  const parsed = parseActResult(await requireNative().actOnRef(sessionId, request));
+  if (!parsed) throw new Error('Agent web view returned a malformed act result');
+  return parsed;
+}
+
+/** LOCAL_ONLY extraction (table/list/article) by the bundled runtime. */
+export async function extractAgentPage(
+  sessionId: string,
+  request: AgentExtractRequest,
+): Promise<AgentExtractResult> {
+  const parsed = parseExtractResult(await requireNative().extractPage(sessionId, request));
+  if (!parsed) throw new Error('Agent web view returned a malformed extract result');
+  return parsed;
+}
+
+/** One post-condition probe; the verifier role polls it with a deadline. */
+export async function verifyAgentPostCondition(
+  sessionId: string,
+  check: AgentVerifyCheck,
+): Promise<AgentVerifyResult> {
+  const parsed = parseVerifyResult(await requireNative().verifyPostCondition(sessionId, check));
+  if (!parsed) throw new Error('Agent web view returned a malformed verify result');
+  return parsed;
+}
+
+export async function scrollAgentPage(sessionId: string, deltaY: number): Promise<AgentRuntimeResult> {
+  const parsed = parseActResult(await requireNative().scrollPage(sessionId, deltaY));
+  if (!parsed) throw new Error('Agent web view returned a malformed scroll result');
+  return parsed;
+}
+
+export async function pressAgentKey(sessionId: string, key: AgentPressKey): Promise<AgentRuntimeResult> {
+  const parsed = parseActResult(await requireNative().pressKey(sessionId, key));
+  if (!parsed) throw new Error('Agent web view returned a malformed press-key result');
+  return parsed;
 }
 
 /** Module-event channel. Malformed payloads are dropped, never delivered. */

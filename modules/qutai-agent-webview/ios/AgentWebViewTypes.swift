@@ -54,9 +54,185 @@ enum AgentWebViewLifecycleSignal: String {
   case rotation
 }
 
-/// The closed command set. 2B adds observation/action cases here; each new
-/// case must carry the identity it expects (session, epoch, generation) so
-/// stale commands are rejected natively instead of acting on a new document.
+/// One typed action on one observed ref (Checkpoint 2B). The expected
+/// role/name/form destination travel with the request so the runtime can
+/// revalidate the exact node synchronously before acting; a mismatch is a
+/// structured failure, never a substitution. There is no coordinate form.
+struct AgentActRequest {
+  enum Kind: String {
+    case click
+    case toggle
+    case setValue
+    case selectOption
+    case submit
+    case reveal
+  }
+
+  let observationId: String
+  let refId: String
+  let kind: Kind
+  let text: String?
+  let value: String?
+  let expectedRole: String?
+  let expectedName: String?
+  let expectedFormDestination: String?
+  /// Autosaving forms are gated before typing; only an owner/policy
+  /// decision upstream may set this (Checkpoint 3 tier checks insert in
+  /// the TypeScript executor before this command is ever built).
+  let allowAutosave: Bool
+
+  var payload: [String: Any] {
+    var action: [String: Any] = ["kind": kind.rawValue]
+    if let text = text { action["text"] = text }
+    if let value = value { action["value"] = value }
+    var expected: [String: Any] = [:]
+    if let expectedRole = expectedRole { expected["role"] = expectedRole }
+    if let expectedName = expectedName { expected["name"] = expectedName }
+    if let expectedFormDestination = expectedFormDestination {
+      expected["formDestination"] = expectedFormDestination
+    }
+    return [
+      "op": "act",
+      "observationId": observationId,
+      "refId": refId,
+      "action": action,
+      "expected": expected,
+      "allowAutosave": allowAutosave,
+    ]
+  }
+
+  static func decode(_ value: Any?) -> AgentActRequest? {
+    guard let dict = value as? [String: Any],
+          let observationId = AgentWebViewDecode.id(dict["observationId"]),
+          let refId = AgentWebViewDecode.id(dict["refId"]),
+          let kind = Kind(rawValue: dict["kind"] as? String ?? "") else {
+      return nil
+    }
+    let text = dict["text"] as? String
+    let optionValue = dict["value"] as? String
+    if let text = text, text.count > 10000 { return nil }
+    if let optionValue = optionValue, optionValue.count > 1000 { return nil }
+    if kind == .setValue && text == nil { return nil }
+    if kind == .selectOption && optionValue == nil { return nil }
+    return AgentActRequest(
+      observationId: observationId,
+      refId: refId,
+      kind: kind,
+      text: text,
+      value: optionValue,
+      expectedRole: dict["expectedRole"] as? String,
+      expectedName: dict["expectedName"] as? String,
+      expectedFormDestination: dict["expectedFormDestination"] as? String,
+      allowAutosave: dict["allowAutosave"] as? Bool ?? false
+    )
+  }
+}
+
+/// LOCAL_ONLY extraction request: public table/list/article, read by the
+/// bundled runtime on-device. No AI call is involved at any point.
+struct AgentExtractRequest {
+  enum Kind: String {
+    case auto
+    case table
+    case list
+    case article
+  }
+
+  let kind: Kind
+  let sourceIndex: Int?
+  let maxRows: Int
+
+  var payload: [String: Any] {
+    var payload: [String: Any] = ["op": "extract", "kind": kind.rawValue, "maxRows": maxRows]
+    if let sourceIndex = sourceIndex { payload["sourceIndex"] = sourceIndex }
+    return payload
+  }
+
+  static func decode(_ value: Any?) -> AgentExtractRequest? {
+    guard let dict = value as? [String: Any],
+          let kind = Kind(rawValue: dict["kind"] as? String ?? "auto") else {
+      return nil
+    }
+    let maxRows = min(500, max(1, dict["maxRows"] as? Int ?? 500))
+    return AgentExtractRequest(kind: kind, sourceIndex: dict["sourceIndex"] as? Int, maxRows: maxRows)
+  }
+}
+
+/// A post-condition the verifier polls with a deadline. Generic mutation
+/// or URL change alone is never proof for a consequential step; the check
+/// names the evidence that counts.
+struct AgentVerifyCheck {
+  enum Kind: String {
+    case hrefChangedFrom
+    case hrefEquals
+    case textPresent
+    case emptyStatePresent
+    case resultsPresent
+    case refValueEquals
+    case refVisible
+    case refExpanded
+    case refChecked
+    case anyVisible
+  }
+
+  let kind: Kind
+  let refId: String?
+  let value: String?
+  let text: String?
+  let href: String?
+  let role: String?
+  let nameIncludes: String?
+  let expanded: Bool
+  let minCount: Int
+
+  var payload: [String: Any] {
+    var check: [String: Any] = ["kind": kind.rawValue, "expanded": expanded, "minCount": minCount]
+    if let refId = refId { check["refId"] = refId }
+    if let value = value { check["value"] = value }
+    if let text = text { check["text"] = text }
+    if let href = href { check["href"] = href }
+    if let role = role { check["role"] = role }
+    if let nameIncludes = nameIncludes { check["nameIncludes"] = nameIncludes }
+    return ["op": "verify", "check": check]
+  }
+
+  static func decode(_ value: Any?) -> AgentVerifyCheck? {
+    guard let dict = value as? [String: Any],
+          let kind = Kind(rawValue: dict["kind"] as? String ?? "") else {
+      return nil
+    }
+    return AgentVerifyCheck(
+      kind: kind,
+      refId: dict["refId"] as? String,
+      value: dict["value"] as? String,
+      text: dict["text"] as? String,
+      href: dict["href"] as? String,
+      role: dict["role"] as? String,
+      nameIncludes: dict["nameIncludes"] as? String,
+      expanded: dict["expanded"] as? Bool ?? false,
+      minCount: min(1000, max(1, dict["minCount"] as? Int ?? 1))
+    )
+  }
+}
+
+/// Structured failure codes shared by Swift, the runtime and TypeScript.
+/// Acting never substitutes a target and never falls back to coordinates;
+/// these codes are how it says so.
+enum AgentWebViewErrorCode {
+  static let staleEpoch = "ERR_STALE_EPOCH"
+  static let staleObservation = "ERR_STALE_OBSERVATION"
+  static let nodeDetached = "ERR_NODE_DETACHED"
+  static let occluded = "ERR_OCCLUDED"
+  static let disabled = "ERR_DISABLED"
+  static let opaqueSurface = "ERR_OPAQUE_SURFACE"
+  static let unresolvedTarget = "ERR_UNRESOLVED_TARGET"
+  static let autosaveGate = "ERR_AUTOSAVE_GATE"
+  static let runtimeUnavailable = "ERR_RUNTIME_UNAVAILABLE"
+}
+
+/// The closed command set. Each case carries the identity it expects
+/// (session, and for actions the observation) so stale commands are
+/// rejected natively instead of acting on a new document.
 enum AgentWebViewCommand {
   case createSession(taskId: String, tabId: String, dataStore: AgentWebViewDataStoreKind, initialUrl: String?)
   case destroySession(sessionId: String)
@@ -72,6 +248,11 @@ enum AgentWebViewCommand {
   case setPageZoom(sessionId: String, zoom: Double)
   case signalLifecycle(sessionId: String, signal: AgentWebViewLifecycleSignal)
   case getSessionState(sessionId: String)
+  case actOnRef(sessionId: String, request: AgentActRequest)
+  case extractPage(sessionId: String, request: AgentExtractRequest)
+  case verifyPostCondition(sessionId: String, check: AgentVerifyCheck)
+  case scrollPage(sessionId: String, deltaY: Double)
+  case pressKey(sessionId: String, key: String)
 }
 
 /// A security origin as plain values. `WKFrameInfo` identity is never kept
@@ -172,6 +353,10 @@ enum AgentWebViewEventKind: String {
   case paused
   case resumed
   case observationInvalidated
+  /// The runtime saw a relevant mutation (interactive nodes, expanded/
+  /// hidden flips). Informational: it never invalidates by itself, and
+  /// text-only churn (clocks) never produces it.
+  case runtimeNotice
 }
 
 /// Bounded, defensive decoding helpers for bridge dictionaries. JavaScript

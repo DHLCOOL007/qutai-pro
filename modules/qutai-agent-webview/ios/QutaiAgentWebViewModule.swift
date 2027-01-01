@@ -7,9 +7,9 @@ import Foundation
 ///
 /// The exported surface is exactly the functions below plus the host view
 /// and one event. There is no script-string entry point in either
-/// direction; Checkpoint 2B extends `AgentWebViewCommand` with typed
-/// observation/action cases and a bundled runtime that Swift evaluates
-/// internally in the agent content world.
+/// direction; Checkpoint 2B's typed observation/action/extract/verify
+/// commands dispatch to the bundled runtime Swift evaluates internally
+/// in the agent content world (`AgentRuntime`).
 ///
 /// TypeScript contract: `src/agent/agentWebViewContract.ts` (pure types and
 /// validators) and `src/agent/agentWebViewNative.ts` (the only importer of
@@ -99,7 +99,44 @@ public class QutaiAgentWebViewModule: Module {
     .runOnQueue(.main)
 
     AsyncFunction("requestObservation") { (sessionId: String, promise: Promise) in
-      self.perform(.requestObservation(sessionId: sessionId), promise: promise)
+      self.performAsync(.requestObservation(sessionId: sessionId), promise: promise)
+    }
+    .runOnQueue(.main)
+
+    AsyncFunction("actOnRef") { (sessionId: String, request: [String: Any], promise: Promise) in
+      guard let parsed = AgentActRequest.decode(request) else {
+        promise.reject("ERR_INVALID_ARGUMENT", "actOnRef needs observationId, refId and a known kind")
+        return
+      }
+      self.performAsync(.actOnRef(sessionId: sessionId, request: parsed), promise: promise)
+    }
+    .runOnQueue(.main)
+
+    AsyncFunction("extractPage") { (sessionId: String, request: [String: Any], promise: Promise) in
+      guard let parsed = AgentExtractRequest.decode(request) else {
+        promise.reject("ERR_INVALID_ARGUMENT", "extractPage needs a known kind")
+        return
+      }
+      self.performAsync(.extractPage(sessionId: sessionId, request: parsed), promise: promise)
+    }
+    .runOnQueue(.main)
+
+    AsyncFunction("verifyPostCondition") { (sessionId: String, check: [String: Any], promise: Promise) in
+      guard let parsed = AgentVerifyCheck.decode(check) else {
+        promise.reject("ERR_INVALID_ARGUMENT", "verifyPostCondition needs a known check kind")
+        return
+      }
+      self.performAsync(.verifyPostCondition(sessionId: sessionId, check: parsed), promise: promise)
+    }
+    .runOnQueue(.main)
+
+    AsyncFunction("scrollPage") { (sessionId: String, deltaY: Double, promise: Promise) in
+      self.performAsync(.scrollPage(sessionId: sessionId, deltaY: deltaY), promise: promise)
+    }
+    .runOnQueue(.main)
+
+    AsyncFunction("pressKey") { (sessionId: String, key: String, promise: Promise) in
+      self.performAsync(.pressKey(sessionId: sessionId, key: key), promise: promise)
     }
     .runOnQueue(.main)
 
@@ -134,6 +171,16 @@ public class QutaiAgentWebViewModule: Module {
         view.setSessionId(sessionId)
       }
       Events("onAgentWebViewEvent")
+    }
+  }
+
+  private func performAsync(_ command: AgentWebViewCommand, promise: Promise) {
+    AgentWebViewSessionStore.shared.performAsync(command) { result, code, message in
+      if let result = result {
+        promise.resolve(result)
+      } else {
+        promise.reject(code ?? "ERR_AGENT_WEBVIEW", message ?? "Agent web view command failed")
+      }
     }
   }
 

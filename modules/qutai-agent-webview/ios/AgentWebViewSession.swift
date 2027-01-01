@@ -9,10 +9,10 @@ import WebKit
 /// functions run on `.main`, WebKit delegate callbacks arrive on main, and
 /// notification/KVO observers are registered for main. No locks, by design.
 ///
-/// The bundled agent runtime is Checkpoint 2B. In 2A the bridge handler is
-/// registered and validates every message, then answers
-/// `RUNTIME_NOT_INSTALLED`; nothing evaluates page code yet, and React
-/// Native has no way to ask for that (see `AgentWebViewCommand`).
+/// Checkpoint 2B installs the bundled runtime (`AgentRuntime`) as a user
+/// script in the agent world only and dispatches typed payloads to it.
+/// React Native still has no way to ask for code evaluation (see
+/// `AgentWebViewCommand`); the runtime source never leaves Swift.
 final class AgentWebViewSession: NSObject {
   /// The one script-message name, registered exclusively in the named
   /// agent content world — never in the page world, so page scripts cannot
@@ -41,6 +41,7 @@ final class AgentWebViewSession: NSObject {
   private var lastRouteUrl: String?
   private var droppedBridgeMessages = 0
   private var processTerminated = false
+  private(set) var runtimeInstalled = false
   private var programmaticZoom = false
   private var lastHostSize: CGSize = .zero
   private var hasLaidOut = false
@@ -87,6 +88,12 @@ final class AgentWebViewSession: NSObject {
     // what breaks the retain cycle and releases the web view.
     configuration.userContentController.addScriptMessageHandler(
       self, contentWorld: world, name: Self.bridgeName
+    )
+    // The bundled runtime, main frame, agent world only. If the resource
+    // is missing from the build, observation/action commands report
+    // ERR_RUNTIME_UNAVAILABLE instead of failing silently.
+    runtimeInstalled = AgentRuntime.install(
+      into: configuration.userContentController, world: world
     )
 
     let view = QutaiAgentWebView(frame: .zero, configuration: configuration)
@@ -295,19 +302,151 @@ final class AgentWebViewSession: NSObject {
     emit(.stateChanged)
   }
 
-  /// 2A observation stub: mints an observation id bound to the current
-  /// epoch/route/layout/generation and returns identity + page facts that
-  /// native already knows. 2B replaces the stub payload with the bundled
-  /// runtime's snapshot, validated against this same identity.
-  func requestObservation() -> [String: Any]? {
-    guard needsObservation || identity.observationId != nil else { return nil }
-    if identity.observationId == nil {
-      identity.observationId = UUID().uuidString
+  /// Identity stamp sent with every runtime payload, so the runtime can
+  /// expire refs on epoch/route change and reject stale commands itself.
+  private var runtimeIdentity: [String: Any] {
+    [
+      "sessionId": identity.sessionId,
+      "documentEpoch": identity.documentEpoch,
+      "routeRevision": identity.routeRevision,
+      "activeGeneration": identity.activeGeneration,
+    ]
+  }
+
+  /// Level A observation from the bundled runtime: mints a fresh
+  /// observation id (prior refs expire), dispatches `observe`, and merges
+  /// the runtime snapshot with native state. If the generation moved
+  /// while the dispatch was in flight, the snapshot is stale and the
+  /// caller gets ERR_STALE_OBSERVATION instead of a tree for a document
+  /// that no longer exists.
+  func requestObservation(completion: @escaping ([String: Any]?, String?) -> Void) {
+    guard needsObservation || identity.observationId != nil else {
+      completion(nil, "ERR_NOT_OBSERVABLE")
+      return
     }
-    var observation = stateDictionary()
-    observation["kind"] = "stub"
-    observation["capturedAt"] = ISO8601DateFormatter().string(from: Date())
-    return observation
+    guard let view = webView, let world = agentWorld else {
+      completion(nil, AgentWebViewErrorCode.runtimeUnavailable)
+      return
+    }
+    let observationId = UUID().uuidString
+    identity.observationId = observationId
+    let generation = beginInFlight(id: observationId)
+    let epoch = identity.documentEpoch
+    var payload: [String: Any] = [
+      "op": "observe",
+      "observationId": observationId,
+      "maxRefs": 250,
+    ]
+    payload["identity"] = runtimeIdentity
+    AgentRuntime.dispatch(payload: payload, in: view, world: world) { [weak self] result, errorCode in
+      guard let self = self else {
+        completion(nil, AgentWebViewErrorCode.staleObservation)
+        return
+      }
+      self.endInFlight(id: observationId)
+      guard generation == self.identity.activeGeneration && epoch == self.identity.documentEpoch,
+            self.identity.observationId == observationId else {
+        completion(nil, AgentWebViewErrorCode.staleObservation)
+        return
+      }
+      guard let result = result, result["ok"] as? Bool == true else {
+        self.identity.observationId = nil
+        completion(nil, errorCode ?? AgentWebViewErrorCode.runtimeUnavailable)
+        return
+      }
+      var observation = self.stateDictionary()
+      for (key, value) in result { observation[key] = value }
+      observation["kind"] = "levelA"
+      observation["capturedAt"] = result["capturedAt"] as? String
+        ?? ISO8601DateFormatter().string(from: Date())
+      completion(observation, nil)
+    }
+  }
+
+  /// One atomic act on one observed ref. Native checks (paused handled by
+  /// the store, observation currency, navigation suspension) run first;
+  /// the runtime then revalidates the exact node synchronously before
+  /// acting. The structured result resolves either way — failure codes
+  /// are data for the executor/recovery roles, not exceptions.
+  func actOnRef(
+    _ request: AgentActRequest,
+    completion: @escaping ([String: Any]) -> Void
+  ) {
+    func fail(_ code: String, _ detail: String) {
+      var result = stateDictionary()
+      result["ok"] = false
+      result["code"] = code
+      result["detail"] = detail
+      completion(result)
+    }
+    guard identity.observationId == request.observationId else {
+      fail(AgentWebViewErrorCode.staleObservation, "observation is no longer current")
+      return
+    }
+    guard !identity.isSuspendedForNavigation else {
+      fail(AgentWebViewErrorCode.staleEpoch, "navigation in progress")
+      return
+    }
+    guard let view = webView, let world = agentWorld else {
+      fail(AgentWebViewErrorCode.runtimeUnavailable, "no web view")
+      return
+    }
+    let flightId = UUID().uuidString
+    let generation = beginInFlight(id: flightId)
+    var payload = request.payload
+    payload["identity"] = runtimeIdentity
+    AgentRuntime.dispatch(payload: payload, in: view, world: world) { [weak self] result, errorCode in
+      guard let self = self else { return }
+      self.endInFlight(id: flightId)
+      var merged = self.stateDictionary()
+      if generation != self.identity.activeGeneration, result?["ok"] as? Bool == true {
+        // The step ran but the world moved under it (e.g. it navigated):
+        // report the act plus the new identity; post-condition
+        // verification decides what it proved.
+        merged["generationChanged"] = true
+      }
+      if let result = result {
+        for (key, value) in result { merged[key] = value }
+      } else {
+        merged["ok"] = false
+        merged["code"] = errorCode ?? AgentWebViewErrorCode.runtimeUnavailable
+        merged["detail"] = "runtime dispatch failed"
+      }
+      completion(merged)
+    }
+  }
+
+  /// LOCAL_ONLY extraction and post-condition checks share the dispatch
+  /// shape: typed payload in, structured result merged with state out.
+  func runtimeCommand(
+    payload: [String: Any],
+    completion: @escaping ([String: Any]) -> Void
+  ) {
+    guard committedOrigin != nil, let view = webView, let world = agentWorld else {
+      var result = stateDictionary()
+      result["ok"] = false
+      result["code"] = AgentWebViewErrorCode.runtimeUnavailable
+      result["detail"] = "no committed document"
+      completion(result)
+      return
+    }
+    let flightId = UUID().uuidString
+    _ = beginInFlight(id: flightId)
+    var stamped = payload
+    stamped["identity"] = runtimeIdentity
+    AgentRuntime.dispatch(payload: stamped, in: view, world: world) { [weak self] result, errorCode in
+      guard let self = self else { return }
+      self.endInFlight(id: flightId)
+      var merged = self.stateDictionary()
+      if let result = result {
+        for (key, value) in result { merged[key] = value }
+      } else {
+        merged["ok"] = false
+        merged["code"] = errorCode ?? AgentWebViewErrorCode.runtimeUnavailable
+        merged["detail"] = "runtime dispatch failed"
+      }
+      completion(merged)
+    }
   }
 
   func invalidateObservation() {
@@ -428,9 +567,16 @@ extension AgentWebViewSession: WKScriptMessageHandlerWithReply {
       reject("ERR_BRIDGE_IDENTITY")
       return
     }
-    // 2A: the bridge is registered and validated, but the bundled runtime
-    // that speaks it is 2B. Answer honestly; never act on the body.
-    replyHandler(["ok": false, "code": "RUNTIME_NOT_INSTALLED"], nil)
+    // The runtime speaks first only to report relevant mutations. The
+    // notice is informational (it never invalidates by itself; the
+    // verifier re-observes), and unknown kinds are dropped.
+    switch body["kind"] as? String {
+    case "mutationNotice", "runtimeReady":
+      emit(.runtimeNotice, extra: ["notice": body["kind"] as? String ?? "mutationNotice"])
+      replyHandler(["ok": true], nil)
+    default:
+      reject("ERR_BRIDGE_KIND")
+    }
   }
 }
 
@@ -767,14 +913,14 @@ final class AgentWebViewSessionStore {
       session.resume()
       return session.stateDictionary()
 
-    case let .requestObservation(sessionId):
-      let session = try activeSession(sessionId)
-      guard let observation = session.requestObservation() else {
-        throw AgentWebViewError.coded(
-          "ERR_NOT_OBSERVABLE", "No committed document to observe yet"
-        )
-      }
-      return observation
+    case .requestObservation, .actOnRef, .extractPage, .verifyPostCondition,
+         .scrollPage, .pressKey:
+      // Runtime commands are asynchronous; the module routes them through
+      // performAsync. Reaching here is a programming error, reported as
+      // a typed rejection rather than a half-applied command.
+      throw AgentWebViewError.coded(
+        "ERR_ASYNC_COMMAND", "Runtime commands run through the async path"
+      )
 
     case let .invalidateObservation(sessionId, _):
       guard let session = sessions[sessionId] else {
@@ -809,6 +955,59 @@ final class AgentWebViewSessionStore {
       )
     }
     return session
+  }
+
+  /// Asynchronous runtime commands (observe/act/extract/verify/scroll/
+  /// pressKey). Paused sessions reject here exactly as in `perform`:
+  /// only resume/destroy/stop/state are accepted while paused.
+  func performAsync(
+    _ command: AgentWebViewCommand,
+    completion: @escaping ([String: Any]?, String?, String?) -> Void
+  ) {
+    func reject(_ code: String, _ message: String) { completion(nil, code, message) }
+    do {
+      switch command {
+      case let .requestObservation(sessionId):
+        let session = try activeSession(sessionId)
+        session.requestObservation { observation, errorCode in
+          if let observation = observation {
+            completion(observation, nil, nil)
+          } else {
+            reject(errorCode ?? "ERR_NOT_OBSERVABLE", "No committed document to observe yet")
+          }
+        }
+      case let .actOnRef(sessionId, request):
+        let session = try activeSession(sessionId)
+        session.actOnRef(request) { completion($0, nil, nil) }
+      case let .extractPage(sessionId, request):
+        let session = try activeSession(sessionId)
+        session.runtimeCommand(payload: request.payload) { completion($0, nil, nil) }
+      case let .verifyPostCondition(sessionId, check):
+        let session = try activeSession(sessionId)
+        session.runtimeCommand(payload: check.payload) { completion($0, nil, nil) }
+      case let .scrollPage(sessionId, deltaY):
+        let session = try activeSession(sessionId)
+        let clamped = min(5000, max(-5000, deltaY))
+        session.runtimeCommand(payload: ["op": "scroll", "deltaY": clamped]) {
+          completion($0, nil, nil)
+        }
+      case let .pressKey(sessionId, key):
+        let session = try activeSession(sessionId)
+        guard key == "Enter" || key == "Escape" || key == "Tab" else {
+          reject("ERR_INVALID_ARGUMENT", "Unknown key")
+          return
+        }
+        session.runtimeCommand(payload: ["op": "pressKey", "key": key]) {
+          completion($0, nil, nil)
+        }
+      default:
+        reject("ERR_ASYNC_COMMAND", "Not a runtime command")
+      }
+    } catch AgentWebViewError.coded(let code, let message) {
+      reject(code, message)
+    } catch {
+      reject("ERR_AGENT_WEBVIEW", "Agent web view command failed")
+    }
   }
 
   func destroyAll() {

@@ -568,6 +568,7 @@ Moved to Details (ids retired, not reused): `TABS-3`, `TABS-4`, `TABS-5`, `TABS-
 | `TOOL-36` | Retired (Phase 1): auto-approve trusted domains removed. | Owner | 2027-01-01 |
 | `TOOL-37` | Phase 1: no watcher/remote or custom JS/coordinate click/auto-approve/untrusted exemptions; legacy data wiped at startup; every tool classified. | Owner | 2027-01-01 |
 | `TOOL-38` | Checkpoint 2A: dedicated agent WKWebView module (separate from browsing), explicit default/non-persistent store, full native identity/epoch/generation, closed typed commands with no script-string API, agent-world-only validated bridge (runtime in 2B), proposals instead of opening windows/deep links/downloads, pause-until-owner-resume on background/layout/zoom, deterministic destroy. | Owner | 2027-01-01 |
+| `TOOL-39` | Checkpoint 2B: bundled isolated-world runtime (resource bundle, agent world only, never exported to RN), Level A semantic tree with private bounded refs, atomic revalidate+act with structured codes and no coordinate fallback, post-condition deadlines, five-role TS runtime over an isolated Task Workspace, Run Agent on This Page Agent Tab, LOCAL_ONLY extraction with CSV formula-injection neutralization and private-export warning; zero AI calls. | Owner | 2027-01-02 |
 
 Moved to Details (ids retired, not reused): `TOOL-4`, `TOOL-18`, `TOOL-28`
 
