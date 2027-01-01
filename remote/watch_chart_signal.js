@@ -17,8 +17,8 @@
  *
  * Snapshot: { o, h, l, c, ema9, ema21, signal: 'LONG'|'SHORT'|'WAIT', isPaperTrading,
  *             positionState: 'FLAT'|'OPEN'|'COLLAPSED'|'UNKNOWN', paperEquity, at, debug? }
- * debug { maLeafTexts, bottomSample } (<=180 chars each) is present ONLY when ema9/ema21
- * is null or positionState is COLLAPSED/UNKNOWN.
+ * debug { maLeafTexts (<=260 chars), bottomSample (<=180 chars) } is present ONLY when
+ * ema9/ema21 is null or positionState is COLLAPSED/UNKNOWN.
  */
 (function (global) {
   'use strict';
@@ -186,22 +186,129 @@
     }
     return texts;
   }
-  function readEma(c) {
-    var row = maRibbonRow();
-    var leafTexts = row ? leafDecimalTexts(row) : [];
-    var values = leafTexts.map(parseNum).filter(function (x) { return x !== null; });
-    if (values.length < 2 && row) {
-      // Fallback: text-node walk joined with spaces, then decimal extraction.
-      values = decimalsIn(spacedText(row));
+  function parentOf(el) {
+    return el ? el.parentElement || el.parentNode || el.parent || null : null;
+  }
+  /* Visible text nodes under root (default body), each with its parent element. */
+  function textNodesIn(rootEl) {
+    var out = [];
+    var d = doc();
+    var root = rootEl || (d && d.body);
+    if (!root || !d || !d.createTreeWalker || !global.NodeFilter) return out;
+    try {
+      var walker = d.createTreeWalker(root, global.NodeFilter.SHOW_TEXT, null);
+      var node;
+      while ((node = walker.nextNode())) {
+        var t = clean(node.nodeValue);
+        if (!t) continue;
+        var parent = parentOf(node) || root;
+        if (parent && parent.getBoundingClientRect && !visible(parent)) continue;
+        out.push({ node: node, text: t, parent: parent });
+      }
+    } catch (e) {}
+    return out;
+  }
+  /* "MA ribbon" text node in the top half — zero dependence on legend data-names,
+   * which current TradingView may not render at all (live iPad: 0 matches). */
+  function maRibbonTextNode() {
+    var h = viewportH();
+    var nodes = textNodesIn(null);
+    for (var i = 0; i < nodes.length; i++) {
+      if (!/MA\s*ribbon/i.test(nodes[i].text)) continue;
+      var r = nodes[i].parent ? rectOf(nodes[i].parent) : { top: 0 };
+      if (h && r.top >= h * 0.5) continue;
+      return nodes[i];
     }
+    return null;
+  }
+  function filterEmaValues(values, c) {
     if (c !== null && c > 0) {
-      values = values.filter(function (v) { return v >= 0.5 * c && v <= 1.5 * c; });
+      return values.filter(function (v) { return v >= 0.5 * c && v <= 1.5 * c; });
     }
+    return values.filter(function (v) {
+      return v > 0 && v !== 9 && v !== 21 && v !== 100 && v !== 200;
+    });
+  }
+  /*
+   * Ancestor walk from the "MA ribbon" text node: smallest ancestor (<=6 levels)
+   * that is not polluted by VWAP / the main OHLC legend and yields >=2 price-like
+   * decimals (leaf strict-decimals, else space-joined text-node decimals after the
+   * "MA ribbon" label). 1st = ema9, 2nd = ema21.
+   */
+  function emaFromAncestorWalk(c) {
+    var hit = maRibbonTextNode();
+    if (!hit || !hit.parent) return null;
+    var el = hit.parent;
+    for (var level = 0; level <= 6 && el; level++) {
+      var text = spacedText(el);
+      var polluted = /VWAP/i.test(text) || /\bO\s*-?[\d,]+\.\d+[\s\S]*\bH\s*-?[\d,]+\.\d+[\s\S]*\bL\s*-?[\d,]+\.\d+[\s\S]*\bC\s*-?[\d,]+\.\d+/.test(text);
+      if (!polluted) {
+        var values = leafDecimalTexts(el).map(parseNum).filter(function (x) { return x !== null; });
+        if (values.length < 2) {
+          var idx = text.search(/MA\s*ribbon/i);
+          values = decimalsIn(idx >= 0 ? text.slice(idx) : text);
+        }
+        values = filterEmaValues(values, c);
+        if (values.length >= 2) return values;
+      }
+      el = parentOf(el);
+    }
+    return null;
+  }
+  /* Debug: what TradingView actually rendered in the top-left chart area. */
+  function topLeftTextSample() {
+    var parts = [];
+    var nodes = textNodesIn(null);
+    for (var i = 0; i < nodes.length; i++) {
+      var r = nodes[i].parent ? rectOf(nodes[i].parent) : { top: 0, left: 0 };
+      if (r.top < 420 && r.left < 650) parts.push(nodes[i].text);
+    }
+    return parts.join(' ').slice(0, 260);
+  }
+  function readEma(c) {
+    var values = emaFromAncestorWalk(c);
+    var leafTexts = [];
+    if (!values || values.length < 2) {
+      // Fallback path: legend-source-item / short top container row.
+      var row = maRibbonRow();
+      leafTexts = row ? leafDecimalTexts(row) : [];
+      var rowValues = leafTexts.map(parseNum).filter(function (x) { return x !== null; });
+      if (rowValues.length < 2 && row) rowValues = decimalsIn(spacedText(row));
+      rowValues = filterEmaValues(rowValues, c);
+      if (!values || rowValues.length > values.length) values = rowValues;
+    }
+    values = values || [];
+    var ema9 = values.length > 0 ? values[0] : null;
+    var ema21 = values.length > 1 ? values[1] : null;
     return {
-      ema9: values.length > 0 ? values[0] : null,
-      ema21: values.length > 1 ? values[1] : null,
-      maLeafTexts: leafTexts.join(' | ').slice(0, 180),
+      ema9: ema9,
+      ema21: ema21,
+      maLeafTexts: (ema9 === null || ema21 === null
+        ? topLeftTextSample() || leafTexts.join(' | ')
+        : leafTexts.join(' | ')
+      ).slice(0, 260),
     };
+  }
+  /* Legend expand chevron (top-left), used once when no "MA ribbon" text exists. */
+  function legendExpandButton() {
+    var named = all(
+      null,
+      '[data-name="legend-toggle-button"], [data-name="legend-collapse-button"], ' +
+        '[data-name*="legend"][role="button"]',
+    );
+    for (var i = 0; i < named.length; i++) {
+      var r = rectOf(named[i]);
+      if (visible(named[i]) && r.left < 300 && r.top < 420) return named[i];
+    }
+    var buttons = all(null, 'button');
+    for (var j = 0; j < buttons.length; j++) {
+      var b = buttons[j];
+      var br = rectOf(b);
+      if (!visible(b)) continue;
+      if (!(br.left < 220 && br.top >= 80 && br.top <= 360 && br.width <= 48 && br.height <= 48)) continue;
+      if (all(b, 'svg').length > 0) return b;
+    }
+    return null;
   }
 
   /* ---------- Paper Trading panel / position state ---------- */
@@ -295,14 +402,33 @@
     }
     if (!open && positionRows > 0) open = true;
 
+    /*
+     * Account-summary metrics from the bottom Paper Trading text. On iPad the
+     * summary stays visible even when the Positions table is compact/collapsed,
+     * so margin/PnL/buffer reliably separate OPEN from FLAT (live sample:
+     * "Unrealized PnL 0.00 ... Account margin 0.00 ... Margin buffer 100.00").
+     */
+    function metric(labelRe) {
+      var m = bodyText.match(labelRe);
+      return m ? parseNum(m[1]) : null;
+    }
+    var accountMargin = metric(/account\s*margin[^0-9+\-]{0,20}([+-]?\d[\d,]*\.?\d*)/i);
+    var unrealizedPnl = metric(/\bunrealized\s*pnl[^0-9+\-]{0,20}([+-]?\d[\d,]*\.?\d*)/i);
+    var marginBuffer = metric(/margin\s*buffer[^0-9+\-]{0,20}([+-]?\d[\d,]*\.?\d*)/i);
+    var metricsOpen =
+      (accountMargin !== null && accountMargin > 0) ||
+      (unrealizedPnl !== null && Math.abs(unrealizedPnl) > 0) ||
+      (marginBuffer !== null && marginBuffer < 99.99);
+
     var state;
-    if (open) {
+    if (open || metricsOpen) {
       state = 'OPEN';
     } else {
       var lowerJoined = lower.join(' \n ').toLowerCase();
       var flatMsg = FLAT_MESSAGES.some(function (m) { return lowerJoined.indexOf(m) !== -1; });
       if (flatMsg) state = 'FLAT';
       else if (tab && tabActive(tab) && (badge === null || badge === 0) && positionRows === 0 && !collapsed) state = 'FLAT';
+      else if (isPaperTrading && accountMargin === 0 && (unrealizedPnl === null || unrealizedPnl === 0)) state = 'FLAT';
       else if (collapsed) state = 'COLLAPSED';
       else state = 'UNKNOWN';
     }
@@ -349,7 +475,7 @@
     };
     if (ema.ema9 === null || ema.ema21 === null || pos.positionState === 'COLLAPSED' || pos.positionState === 'UNKNOWN') {
       snap.debug = {
-        maLeafTexts: String(ema.maLeafTexts || '').slice(0, 180),
+        maLeafTexts: String(ema.maLeafTexts || '').slice(0, 260),
         bottomSample: String(pos.bottomSample || '').slice(0, 180),
       };
     }
@@ -392,6 +518,7 @@
       var interval = null;
       var timer = null;
       var expandTried = false;
+      var legendExpandTried = false;
       function finish(payload) {
         if (done) return;
         done = true;
@@ -409,6 +536,19 @@
         try { snap = chartSnapshot(opts); } catch (e) { snap = latest; }
         if (snap) latest = snap;
         if (!latest) return;
+        if (
+          (latest.ema9 === null || latest.ema21 === null) &&
+          !legendExpandTried &&
+          !maRibbonTextNode()
+        ) {
+          // Collapsed legend: click the expand chevron ONCE, wait 400ms, re-scan.
+          legendExpandTried = true;
+          var chevron = legendExpandButton();
+          if (chevron && clickEl(chevron)) {
+            delay(400).then(function () { if (!done) tick(); });
+            return;
+          }
+        }
         if (latest.positionState === 'COLLAPSED' && expand && !expandTried) {
           expandTried = true;
           autoExpand(opts).then(function () { if (!done) tick(); });
