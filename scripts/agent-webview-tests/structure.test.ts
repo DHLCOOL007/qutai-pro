@@ -1,0 +1,193 @@
+// Native structure of the dedicated agent web view (modules/qutai-agent-webview): autolinking shape,
+// podspec pattern, the single agent-world bridge registration, teardown, delegate coverage, and the
+// closed API surface — in particular that no script-string API is exported on either side. These read
+// the Swift/TypeScript sources as text; the Swift compile itself is CI's job (no Xcode here).
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { AGENT_WEBVIEW_COMMAND_TYPES } from '../../src/agent/agentWebViewContract.ts';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const read = (path: string) => readFileSync(join(ROOT, path), 'utf8');
+
+const moduleDir = 'modules/qutai-agent-webview';
+const swiftFiles = readdirSync(join(ROOT, moduleDir, 'ios')).filter((f) => f.endsWith('.swift'));
+const swift = swiftFiles.map((f) => read(join(moduleDir, 'ios', f))).join('\n');
+const session = read(join(moduleDir, 'ios/AgentWebViewSession.swift'));
+const moduleSwift = read(join(moduleDir, 'ios/QutaiAgentWebViewModule.swift'));
+const tsContract = read('src/agent/agentWebViewContract.ts');
+const tsNative = read('src/agent/agentWebViewNative.ts');
+const tsHost = read('src/agent/AgentWebViewHost.tsx');
+
+test('autolinking config and podspec follow the existing local-module pattern', () => {
+  const config = JSON.parse(read(join(moduleDir, 'expo-module.config.json')));
+  assert.deepEqual(config, { platforms: ['apple'], apple: { modules: ['QutaiAgentWebViewModule'] } });
+  const podspec = read(join(moduleDir, 'ios/QutaiAgentWebView.podspec'));
+  for (const needle of [
+    "s.name           = 'QutaiAgentWebView'",
+    ":ios => '16.4'",
+    "s.swift_version  = '5.9'",
+    's.static_framework = true',
+    "s.dependency 'ExpoModulesCore'",
+    "s.frameworks = 'WebKit'",
+    '\'DEFINES_MODULE\' => \'YES\'',
+    "'SWIFT_COMPILATION_MODE' => 'wholemodule'",
+  ]) {
+    assert.ok(podspec.includes(needle), `podspec missing: ${needle}`);
+  }
+  assert.ok(swift.includes('public class QutaiAgentWebViewModule: Module'));
+  assert.ok(moduleSwift.includes('Name("QutaiAgentWebView")'));
+});
+
+test('zero script-string API exports in module Swift or TypeScript', () => {
+  for (const [name, source] of [
+    ['swift', swift],
+    ['contract', tsContract],
+    ['native', tsNative],
+    ['host', tsHost],
+  ] as const) {
+    assert.ok(!source.includes('evaluateJavaScript'), `${name} must not expose evaluateJavaScript`);
+    assert.ok(!source.includes('injectJavaScript'), `${name} must not expose injectJavaScript`);
+  }
+  // CI grep guards: none of the retired watcher literals in the new src/ files.
+  for (const source of [tsContract, tsNative, tsHost]) {
+    assert.ok(!/watch_chart_signal|remoteWatcher|click_at|autoApproveTrustedDomains/.test(source));
+    assert.ok(!source.includes('eval(') && !source.includes('new Function'));
+  }
+});
+
+test('the bridge handler is registered exactly once, in the named agent world only', () => {
+  assert.equal(swift.split('addScriptMessageHandler').length - 1, 1);
+  assert.ok(session.includes('WKContentWorld.world(name: Self.agentWorldName)'));
+  assert.ok(session.includes('"com.dhl.qutai.agent"'));
+  assert.ok(session.includes('contentWorld: world, name: Self.bridgeName'));
+  assert.ok(!swift.includes('WKContentWorld.page') && !swift.includes('contentWorld: .page'), 'no page-world registration');
+  assert.ok(session.includes('WKScriptMessageHandlerWithReply'));
+});
+
+test('bridge validation checks web view, world, main frame, origin and stamped identity', () => {
+  for (const needle of [
+    'message.webView === view',
+    'message.world === world',
+    'message.frameInfo.isMainFrame',
+    'message.frameInfo.securityOrigin',
+    'body["sessionId"]',
+    'body["documentEpoch"]',
+    'body["activeGeneration"]',
+    'RUNTIME_NOT_INSTALLED',
+  ]) {
+    assert.ok(session.includes(needle), `bridge validation missing: ${needle}`);
+  }
+});
+
+test('explicit data stores and deterministic destroySession teardown', () => {
+  assert.ok(session.includes('WKWebsiteDataStore = dataStoreKind == .default ? .default() : .nonPersistent()'));
+  const destroy = session.slice(session.indexOf('func destroy()'), session.indexOf('// MARK: - Hosting'));
+  for (const needle of [
+    'removeScriptMessageHandler',
+    'stopLoading()',
+    'navigationDelegate = nil',
+    'uiDelegate = nil',
+    'removeAllUserScripts()',
+    'removeFromSuperview()',
+    'observations.forEach { $0.invalidate() }',
+    'removeObserver',
+    'inFlight.removeAll()',
+    'webView = nil',
+    'dataStore = nil',
+    'agentWorld = nil',
+  ]) {
+    assert.ok(destroy.includes(needle), `destroy() missing: ${needle}`);
+  }
+});
+
+test('navigation lifecycle: suspend, epoch on commit, re-observe on failure, process death never resubmits', () => {
+  for (const needle of [
+    'didStartProvisionalNavigation',
+    'isSuspendedForNavigation = true',
+    'didCommit',
+    'documentEpoch += 1',
+    'didFailProvisionalNavigation',
+    'navigationFailed',
+    'webViewWebContentProcessDidTerminate',
+    'PROCESS_TERMINATED',
+    'didReceiveServerRedirectForProvisionalNavigation',
+  ]) {
+    assert.ok(swift.includes(needle), `navigation lifecycle missing: ${needle}`);
+  }
+  const terminated = session.slice(
+    session.indexOf('webViewWebContentProcessDidTerminate'),
+    session.indexOf('didReceive challenge'),
+  );
+  assert.ok(!terminated.includes('.load(') && !terminated.includes('reload()'), 'no auto-reload on process death');
+  assert.ok(!terminated.includes('goBack') && !terminated.includes('goForward'));
+});
+
+test('new windows, custom schemes, downloads and permissions are proposals or safe defaults', () => {
+  for (const needle of [
+    'newWindowProposed',
+    'externalLinkProposed',
+    'downloadProposed',
+    'permissionRequested',
+    'createWebViewWith',
+    'shouldPerformDownload',
+    'canShowMIMEType',
+    'requestMediaCapturePermissionFor',
+    'requestDeviceOrientationAndMotionPermissionFor',
+    'decisionHandler(.deny)',
+    'completionHandler(false)',
+    'performDefaultHandling',
+  ]) {
+    assert.ok(session.includes(needle), `safe handling missing: ${needle}`);
+  }
+  assert.ok(!swift.includes('UIApplication.shared.open'), 'deep links are never opened by the module');
+});
+
+test('background, lock, scene, layout, zoom and orientation invalidate and pause', () => {
+  for (const needle of [
+    'didEnterBackgroundNotification',
+    'protectedDataWillBecomeUnavailableNotification',
+    'willDeactivateNotification',
+    'willResignActiveNotification',
+    'orientationDidChangeNotification',
+    'noteHostLayout',
+    'pageZoom',
+    'layoutChanged',
+    'tabHidden',
+  ]) {
+    assert.ok(swift.includes(needle), `lifecycle invalidation missing: ${needle}`);
+  }
+});
+
+test('the closed command set agrees across Swift enum, module functions and TypeScript', () => {
+  const enumCases = [...read(join(moduleDir, 'ios/AgentWebViewTypes.swift')).matchAll(/^\s+case (\w+)\(/gm)].map(
+    (m) => m[1],
+  );
+  assert.deepEqual([...enumCases].sort(), [...AGENT_WEBVIEW_COMMAND_TYPES].sort());
+  const asyncFunctions = [...moduleSwift.matchAll(/AsyncFunction\("(\w+)"\)/g)].map((m) => m[1]);
+  assert.deepEqual([...asyncFunctions].sort(), [...AGENT_WEBVIEW_COMMAND_TYPES].sort());
+  assert.ok(moduleSwift.includes('View(QutaiAgentWebViewHostView.self)'));
+  assert.ok(moduleSwift.includes('Events("onAgentWebViewEvent")'));
+  assert.ok(tsNative.includes("requireOptionalNativeModule"));
+  assert.ok(tsNative.includes('requireNativeView'));
+});
+
+test('identity carries every required field on both sides', () => {
+  for (const field of [
+    'taskId',
+    'tabId',
+    'webViewInstanceId',
+    'sessionId',
+    'documentEpoch',
+    'routeRevision',
+    'observationId',
+    'layoutRevision',
+    'activeGeneration',
+    'isSuspendedForNavigation',
+  ]) {
+    assert.ok(swift.includes(field), `Swift identity missing ${field}`);
+    assert.ok(tsContract.includes(field), `TS identity missing ${field}`);
+  }
+});
