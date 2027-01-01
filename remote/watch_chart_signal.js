@@ -18,7 +18,15 @@
  * Snapshot: { o, h, l, c, ema9, ema21, signal: 'LONG'|'SHORT'|'WAIT', isPaperTrading,
  *             positionState: 'FLAT'|'OPEN'|'COLLAPSED'|'UNKNOWN', paperEquity, at, debug? }
  * debug { maLeafTexts (<=260 chars), bottomSample (<=180 chars) } is present ONLY when
- * ema9/ema21 is null or positionState is COLLAPSED/UNKNOWN.
+ * ema9/ema21 is null or positionState is COLLAPSED/UNKNOWN, or a DOM order attempt failed.
+ *
+ * Autonomous workspace manager + DOM executor: prepareWorkspace() frames the chart
+ * (dismiss clutter, expand Paper Trading/Positions, Auto-scale ON, scroll to realtime),
+ * mode 'entry' clicks the exact top-left BUY/SELL DOM button on a FLAT paper account
+ * (20s cooldown, order-panel submission only for Market + Paper Trading), and a
+ * pointer-events:none HUD pill makes every screenshot self-explaining. The return
+ * payload stays strictly within the installed app's telemetry allowlist — no extra
+ * fields; order outcomes are encoded in positionState/triggered/signal (+debug on failure).
  */
 (function (global) {
   'use strict';
@@ -48,8 +56,17 @@
       return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 };
     }
   }
+  var HUD_ID = '__qutaiWatcherHud';
+  function inHud(el) {
+    var cur = el;
+    for (var i = 0; i < 8 && cur; i++) {
+      if (cur.id === HUD_ID) return true;
+      cur = cur.parentElement || cur.parentNode || cur.parent || null;
+    }
+    return false;
+  }
   function visible(el) {
-    if (!el) return false;
+    if (!el || inHud(el)) return false;
     try {
       var r = rectOf(el);
       if (!r.width && !r.height) return false;
@@ -79,7 +96,7 @@
         var node;
         while ((node = walker.nextNode())) {
           var t = clean(node.nodeValue);
-          if (t) parts.push(t);
+          if (t && !inHud(node.parentElement || node.parentNode || node.parent)) parts.push(t);
         }
         if (parts.length) return parts.join(' ');
       }
@@ -202,6 +219,7 @@
         var t = clean(node.nodeValue);
         if (!t) continue;
         var parent = parentOf(node) || root;
+        if (inHud(parent)) continue;
         if (parent && parent.getBoundingClientRect && !visible(parent)) continue;
         out.push({ node: node, text: t, parent: parent });
       }
@@ -450,6 +468,348 @@
     };
   }
 
+  /* ---------- Bracket / orders detection (HUD + post-order recheck) ---------- */
+  function tabByName(name) {
+    var re = new RegExp('^' + name + '\\b', 'i');
+    var cands = all(null, '[role="tab"], button, div, span');
+    var best = null;
+    for (var i = 0; i < cands.length; i++) {
+      var el = cands[i];
+      if (!visible(el) || !inLower(el, 0.45)) continue;
+      var t = spacedText(el);
+      if (!re.test(t) || t.length > 40) continue;
+      if (!best || t.length < spacedText(best).length) best = el;
+    }
+    return best;
+  }
+  function bracketsVisible() {
+    var orders = tabByName('orders');
+    var badge = null;
+    if (orders) {
+      var m = spacedText(orders).match(/orders\s*\(?\s*(\d+)\s*\)?/i);
+      if (m) badge = parseInt(m[1], 10);
+      else {
+        var kids = all(orders, 'span, div');
+        for (var i = 0; i < kids.length; i++) {
+          var kt = clean(kids[i].textContent || '');
+          if (/^\d+$/.test(kt)) { badge = parseInt(kt, 10); break; }
+        }
+      }
+    }
+    if (badge !== null && badge >= 2) return true;
+    if (all(null, '[data-name*="order-tag"], [data-name*="bracket"], [data-name*="tp-sl"], [data-name*="take-profit"], [data-name*="stop-loss"]').some(visible)) return true;
+    var tags = all(null, 'div, span');
+    for (var j = 0; j < tags.length; j++) {
+      var el = tags[j];
+      if (!visible(el)) continue;
+      var r = rectOf(el);
+      if (r.width > 160 || r.height > 48) continue;
+      if (/^(TP|SL)\b/.test(clean(el.textContent || ''))) return true;
+    }
+    return false;
+  }
+
+  /* ---------- Screenshot HUD overlay (never blocks clicks) ---------- */
+  function fmtHudNum(v) {
+    return v === null || v === undefined || !isFinite(v) ? '--' : String(Math.round(v * 100) / 100);
+  }
+  function updateHud(snap, bracketOk) {
+    try {
+      var d = doc();
+      if (!d || !d.createElement || !d.body || !d.body.appendChild) return null;
+      var hud = d.getElementById ? d.getElementById(HUD_ID) : null;
+      if (!hud) {
+        hud = d.createElement('div');
+        hud.id = HUD_ID;
+        hud.setAttribute && hud.setAttribute('aria-hidden', 'true');
+        d.body.appendChild(hud);
+      }
+      var pos = snap && snap.positionState ? snap.positionState : 'UNKNOWN';
+      var sig = snap && snap.signal ? snap.signal : 'WAIT';
+      var color = pos === 'OPEN' ? '#7CFC9A' : sig === 'WAIT' ? '#FFC857' : '#FFFFFF';
+      hud.style.cssText =
+        'position:fixed;top:52px;right:12px;z-index:2147483640;pointer-events:none;' +
+        'background:rgba(10,12,16,0.82);color:' + color + ';font:600 12px/1.45 -apple-system,Helvetica,Arial,sans-serif;' +
+        'padding:6px 10px;border-radius:999px;max-width:240px;white-space:pre-line;overflow:hidden;' +
+        'box-shadow:0 2px 10px rgba(0,0,0,0.35);text-align:center;';
+      hud.textContent =
+        'AUTO-DOM | POS: ' + pos + ' | SIG: ' + sig + '\n' +
+        'E9: ' + fmtHudNum(snap && snap.ema9) + ' E21: ' + fmtHudNum(snap && snap.ema21) +
+        ' | LAST: ' + fmtHudNum(snap && snap.c) + ' | BRK: ' + (bracketOk ? 'OK' : 'NONE');
+      return hud;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  /* ---------- Realistic DOM click ---------- */
+  function realisticClick(el) {
+    if (!el) return false;
+    var types = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'];
+    var dispatched = false;
+    try {
+      if (el.dispatchEvent && (global.PointerEvent || global.MouseEvent)) {
+        var r = rectOf(el);
+        var init = {
+          bubbles: true, cancelable: true, view: global,
+          clientX: r.left + r.width / 2, clientY: r.top + r.height / 2,
+          button: 0, buttons: 1, pointerId: 1, pointerType: 'touch', isPrimary: true,
+        };
+        types.forEach(function (type) {
+          var ev = null;
+          try { ev = global.PointerEvent ? new global.PointerEvent(type, init) : null; } catch (e) {}
+          if (!ev) { try { ev = new global.MouseEvent(type, init); } catch (e2) {} }
+          if (ev) { el.dispatchEvent(ev); dispatched = true; }
+        });
+      }
+    } catch (e) {}
+    if (!dispatched) return clickEl(el);
+    return true;
+  }
+  function dispatchEscape() {
+    try {
+      var d = doc();
+      if (!d || !d.dispatchEvent) return false;
+      var ev = null;
+      try { ev = new global.KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }); } catch (e) {}
+      if (!ev) return false;
+      d.dispatchEvent(ev);
+      try { d.dispatchEvent(new global.KeyboardEvent('keyup', { key: 'Escape', code: 'Escape', bubbles: true })); } catch (e2) {}
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+  function ancestorInfo(el, levels) {
+    var parts = [];
+    var cur = el;
+    for (var i = 0; i < (levels || 6) && cur; i++) {
+      parts.push(
+        String(cur.className || '') + ' ' +
+        (cur.getAttribute ? (cur.getAttribute('data-name') || '') + ' ' + (cur.getAttribute('role') || '') + ' ' + (cur.getAttribute('aria-label') || '') : ''),
+      );
+      cur = parentOf(cur);
+    }
+    return parts.join(' ');
+  }
+
+  /* ---------- Autonomous workspace framing ---------- */
+  function dismissClutter() {
+    var acted = false;
+    // Selected indicator toolbar (e.g. VWAP Session highlighted): Escape clears it.
+    var els = all(null, 'div, span, button');
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i];
+      if (!visible(el) || !inUpper(el, 0.5)) continue;
+      var t = spacedText(el);
+      if (t.length > 90 || !/VWAP/i.test(t)) continue;
+      var cls = String(el.className || '');
+      var selected =
+        /(^|[\s_-])(selected|active|highlighted)([\s_-]|$)/i.test(cls) ||
+        (el.getAttribute && el.getAttribute('aria-selected') === 'true');
+      if (selected) { if (dispatchEscape()) acted = true; break; }
+    }
+    // Promo / upsell / cookie modal close buttons only. NEVER order-panel or
+    // positions close-position controls.
+    var buttons = all(null, 'button, [role="button"]');
+    for (var j = 0; j < buttons.length; j++) {
+      var b = buttons[j];
+      if (!visible(b)) continue;
+      var label = clean(
+        (b.getAttribute ? (b.getAttribute('aria-label') || '') + ' ' + (b.getAttribute('title') || '') + ' ' + (b.getAttribute('data-name') || '') : '') +
+        ' ' + clean(b.textContent || ''),
+      );
+      if (/close[\s-]*position/i.test(label)) continue;
+      var isClose = /^[×✕✖xX]$/.test(clean(b.textContent || '')) || /\bclose\b/i.test(label);
+      if (!isClose) continue;
+      var info = ancestorInfo(b, 7);
+      if (/order|position|ticket|trade-panel|trading-panel/i.test(info)) continue;
+      var modalish = /modal|dialog|popup|promo|upsell|cookie|banner|overlay|paywall|offer/i.test(info);
+      if (!modalish) {
+        var anc = parentOf(b);
+        var ancText = anc ? spacedText(anc) : '';
+        var grand = anc ? parentOf(anc) : null;
+        if (grand) ancText += ' ' + spacedText(grand);
+        modalish = /cookie|promo|upgrade|upsell|subscribe|special offer|welcome|go premium|try (pro|premium)/i.test(ancText);
+      }
+      if (modalish && realisticClick(b)) acted = true;
+    }
+    return acted;
+  }
+  function autoScaleButton() {
+    var named = all(null, '[data-name="auto-scale"], [aria-label*="auto" i][aria-label*="scale" i]');
+    for (var i = 0; i < named.length; i++) if (visible(named[i])) return named[i];
+    var h = viewportH();
+    var w = global.innerWidth || 0;
+    var buttons = all(null, 'button, [role="button"], div');
+    var best = null;
+    for (var j = 0; j < buttons.length; j++) {
+      var el = buttons[j];
+      if (!visible(el)) continue;
+      var t = clean(el.textContent || '');
+      if (t !== 'A' && !/^auto$/i.test(t)) continue;
+      var r = rectOf(el);
+      if (r.width > 64 || r.height > 48) continue;
+      if (h && r.top < h * 0.55) continue; // bottom area only
+      if (w && r.left < w * 0.5) continue; // right side only
+      if (!best || r.width * r.height < rectOf(best).width * rectOf(best).height) best = el;
+    }
+    return best;
+  }
+  function isActiveToggle(el) {
+    if (!el) return false;
+    try {
+      if (el.getAttribute && el.getAttribute('aria-pressed') === 'true') return true;
+      if (el.getAttribute && el.getAttribute('aria-selected') === 'true') return true;
+      return /(^|[\s_-])(active|selected|isActive|is-active)([\s_-]|$)/i.test(String(el.className || ''));
+    } catch (e) {
+      return false;
+    }
+  }
+  function realtimeButton() {
+    var named = all(
+      null,
+      '[data-name*="scroll-to-realtime"], [data-name*="go-to-realtime"], [data-name*="realtime"], ' +
+        '[aria-label*="realtime" i], [aria-label*="latest bar" i], [title*="realtime" i], [title*="latest" i]',
+    );
+    for (var i = 0; i < named.length; i++) if (visible(named[i])) return named[i];
+    return null;
+  }
+  /*
+   * Safe, throttled workspace check. Returns a Promise resolving true if it
+   * expanded the drawer (caller may re-scan after the built-in 600ms wait).
+   */
+  function prepareWorkspace(opts) {
+    opts = opts || {};
+    try { dismissClutter(); } catch (e) {}
+    try {
+      var scale = autoScaleButton();
+      if (scale && !isActiveToggle(scale)) realisticClick(scale); // never toggle OFF
+    } catch (e2) {}
+    try {
+      var now = Date.now();
+      var lastRt = Number(global.__qutaiLastRealtimeClickTs) || 0;
+      if (now - lastRt >= 30000) {
+        var rt = realtimeButton();
+        if (rt) { global.__qutaiLastRealtimeClickTs = now; realisticClick(rt); }
+      }
+    } catch (e3) {}
+    var pos = null;
+    try { pos = readPosition(opts.symbol); } catch (e4) {}
+    if (pos && pos.collapsed && opts.autoExpandPaperPanel !== false) {
+      if (clickEl(paperToggle())) {
+        return delay(600).then(function () {
+          var tab = positionsTab();
+          if (tab && !tabActive(tab)) clickEl(tab);
+          return true;
+        });
+      }
+      return Promise.resolve(false);
+    }
+    try {
+      var tab2 = positionsTab();
+      if (tab2 && !tabActive(tab2)) clickEl(tab2);
+    } catch (e5) {}
+    return Promise.resolve(false);
+  }
+
+  /* ---------- Exact DOM order execution ---------- */
+  function findTopLeftTradeButtons() {
+    var cands = all(null, 'button, [role="button"], div');
+    var buy = null;
+    var sell = null;
+    for (var i = 0; i < cands.length; i++) {
+      var el = cands[i];
+      if (!visible(el)) continue;
+      var r = rectOf(el);
+      if (!(r.top >= 40 && r.top <= 260 && r.left <= 520)) continue;
+      if (!(r.width >= 48 && r.width <= 220 && r.height >= 26 && r.height <= 80)) continue;
+      var t = spacedText(el);
+      if (!/\d[\d,]*\.\d+/.test(t)) continue;
+      var hasBuy = /\bBUY\b/i.test(t);
+      var hasSell = /\bSELL\b/i.test(t);
+      var area = r.width * r.height;
+      if (hasSell && !hasBuy && (!sell || area < rectOf(sell).width * rectOf(sell).height)) sell = el;
+      if (hasBuy && !hasSell && (!buy || area < rectOf(buy).width * rectOf(buy).height)) buy = el;
+    }
+    return { buy: buy, sell: sell };
+  }
+  function findOrderPanel() {
+    var cands = all(null, '[role="dialog"], div');
+    var best = null;
+    for (var i = 0; i < cands.length; i++) {
+      var el = cands[i];
+      if (!visible(el)) continue;
+      var r = rectOf(el);
+      if (r.width < 180 || r.height < 120) continue;
+      var info = ancestorInfo(el, 2);
+      var t = spacedText(el);
+      var looksPanel =
+        /order/i.test(info) ||
+        (/order/i.test(t) && /\b(buy|sell)\b/i.test(t) && /(quantity|qty|market|limit|take profit|stop loss)/i.test(t));
+      if (!looksPanel || t.length > 4000) continue;
+      if (!best || t.length < spacedText(best).length) best = el;
+    }
+    return best;
+  }
+  function smallestClickableIn(root, textRe, excludeRe) {
+    var cands = all(root, 'button, [role="button"], div, span');
+    var best = null;
+    for (var i = 0; i < cands.length; i++) {
+      var el = cands[i];
+      if (!visible(el)) continue;
+      var t = spacedText(el);
+      if (!textRe.test(t)) continue;
+      if (excludeRe && excludeRe.test(t)) continue;
+      var r = rectOf(el);
+      if (r.width < 24 || r.height < 18 || r.width > 420 || r.height > 90) continue;
+      if (!best || r.width * r.height < rectOf(best).width * rectOf(best).height) best = el;
+    }
+    return best;
+  }
+  /*
+   * Click BUY/SELL for a triggered entry. Resolves { snap, failure } where
+   * failure is a compact sanitized string (debug only) or null. Cooldown is
+   * stamped BEFORE clicking so a double-fire is impossible.
+   */
+  function executeDomOrder(snap, opts) {
+    var side = snap.signal === 'LONG' ? 'buy' : 'sell';
+    var now = Date.now();
+    var last = Number(global.__qutaiLastDomOrderTs) || 0;
+    if (now - last < 20000) return Promise.resolve({ snap: snap, failure: 'dom-order cooldown', blocked: true });
+    var buttons = findTopLeftTradeButtons();
+    var target = side === 'buy' ? buttons.buy : buttons.sell;
+    if (!target) return Promise.resolve({ snap: snap, failure: 'dom-order ' + side + ' button not found' });
+    global.__qutaiLastDomOrderTs = now;
+    realisticClick(target);
+    return delay(1000).then(function () {
+      var panel = null;
+      try { panel = findOrderPanel(); } catch (e) {}
+      if (!panel) return null;
+      var panelText = spacedText(panel);
+      var marketPaper = /\bmarket\b/i.test(panelText) && /paper/i.test(panelText);
+      if (!marketPaper) return 'order panel not market+paper, not submitted';
+      var preset = smallestClickableIn(panel, /scalp\s*035[\s-]*020/i, null);
+      if (preset) realisticClick(preset);
+      // Quantity is kept exactly as the panel shows it (preset/user-set).
+      var submitRe = side === 'buy' ? /^\s*buy\b/i : /^\s*sell\b/i;
+      var submit = smallestClickableIn(panel, submitRe, /scalp/i);
+      if (!submit) return 'order panel submit not found';
+      realisticClick(submit);
+      return delay(1200).then(function () { return null; });
+    }).then(function (panelFailure) {
+      var after = snap;
+      try { after = chartSnapshot(opts) || snap; } catch (e) {}
+      var brk = false;
+      try { brk = bracketsVisible(); } catch (e2) {}
+      updateHud(after, brk);
+      var failure = panelFailure || null;
+      if (!failure && after.positionState !== 'OPEN') failure = 'dom-order clicked, position still ' + after.positionState;
+      if (!failure && !brk) failure = 'dom-order open, brackets not visible';
+      return { snap: after, failure: failure, bracketOk: brk };
+    });
+  }
+
   function chartSnapshot(opts) {
     opts = opts || {};
     var ohlc = readOhlc();
@@ -519,6 +879,9 @@
       var timer = null;
       var expandTried = false;
       var legendExpandTried = false;
+      var executing = false;
+      var preparing = false;
+      var lastPrepareTs = 0;
       function finish(payload) {
         if (done) return;
         done = true;
@@ -531,11 +894,63 @@
         if (mode === 'exit_or_flat') return snap.positionState === 'FLAT';
         return snap.positionState === 'FLAT' && (snap.signal === 'LONG' || snap.signal === 'SHORT');
       }
+      function maybePrepare(force) {
+        var now = Date.now();
+        if (preparing || (!force && now - lastPrepareTs < 12000)) return Promise.resolve(false);
+        preparing = true;
+        lastPrepareTs = now;
+        var p;
+        try { p = prepareWorkspace(opts); } catch (e) { p = Promise.resolve(false); }
+        return Promise.resolve(p).then(
+          function (r) { preparing = false; return r; },
+          function () { preparing = false; return false; },
+        );
+      }
+      function finishEntry(snap) {
+        // Exact DOM order execution: entry mode only, paper + FLAT only.
+        if (snap.isPaperTrading !== true) {
+          var bad = Object.assign({}, snap, {
+            debug: {
+              maLeafTexts: (snap.debug && snap.debug.maLeafTexts) || '',
+              bottomSample: 'dom-order blocked: not paper trading',
+            },
+          });
+          finish(Object.assign({ triggered: true, mode: mode }, bad));
+          return;
+        }
+        executing = true;
+        if (interval !== null) clearInterval(interval);
+        if (timer !== null) clearTimeout(timer);
+        executeDomOrder(snap, opts).then(function (res) {
+          executing = false;
+          if (res.blocked) {
+            // 20s cooldown: keep watching, never double-fire; retry after it lapses.
+            interval = setInterval(tick, pollMs);
+            timer = setTimeout(onTimeout, timeoutSeconds * 1000);
+            return;
+          }
+          var out = Object.assign({}, res.snap);
+          if (res.failure) {
+            out.debug = {
+              maLeafTexts: (out.debug && out.debug.maLeafTexts) || '',
+              bottomSample: String(res.failure).slice(0, 180),
+            };
+          } else {
+            delete out.debug;
+          }
+          finish(Object.assign({ triggered: true, mode: mode }, out));
+        }, function () {
+          executing = false;
+          finish(Object.assign({ triggered: true, mode: mode }, snap));
+        });
+      }
       function tick() {
+        if (done || executing) return;
         var snap = null;
         try { snap = chartSnapshot(opts); } catch (e) { snap = latest; }
         if (snap) latest = snap;
         if (!latest) return;
+        try { updateHud(latest, bracketsVisible()); } catch (e2) {}
         if (
           (latest.ema9 === null || latest.ema21 === null) &&
           !legendExpandTried &&
@@ -554,22 +969,39 @@
           autoExpand(opts).then(function () { if (!done) tick(); });
           return;
         }
-        if (triggered(latest)) finish(Object.assign({ triggered: true, mode: mode }, latest));
+        if (triggered(latest)) {
+          if (mode === 'entry') finishEntry(latest);
+          else finish(Object.assign({ triggered: true, mode: mode }, latest));
+          return;
+        }
+        maybePrepare(false); // layout-drift recovery, throttled to 12s
       }
-      tick();
-      if (done) return;
-      interval = setInterval(tick, pollMs);
-      timer = setTimeout(function () {
+      function onTimeout() {
+        if (executing) { timer = setTimeout(onTimeout, 1000); return; }
         var snap = latest;
         try { snap = chartSnapshot(opts) || latest; } catch (e) {}
         finish(Object.assign({ triggered: false, reason: 'timeout', mode: mode }, snap || {}));
-      }, timeoutSeconds * 1000);
+      }
+      maybePrepare(true).then(function () {
+        if (done) return;
+        tick();
+        if (done) return;
+        interval = setInterval(tick, pollMs);
+        timer = setTimeout(onTimeout, timeoutSeconds * 1000);
+      });
     });
   }
 
   global.__qutaiWatchChartSignal = watchChartSignal;
   global.__qutaiWatchChartSnapshot = chartSnapshot;
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { watchChartSignal: watchChartSignal, chartSnapshot: chartSnapshot };
+    module.exports = {
+      watchChartSignal: watchChartSignal,
+      chartSnapshot: chartSnapshot,
+      prepareWorkspace: prepareWorkspace,
+      findTopLeftTradeButtons: findTopLeftTradeButtons,
+      updateHud: updateHud,
+      bracketsVisible: bracketsVisible,
+    };
   }
 })(typeof window !== 'undefined' ? window : globalThis);
