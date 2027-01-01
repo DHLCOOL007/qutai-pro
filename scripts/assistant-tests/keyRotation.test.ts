@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { keyStatus, parseApiKeys, resetKeyRotation, withKeyRotation } from '../../src/ai/keyRotation';
-import { isTrustedDomain, parseTrustedDomains } from '../../src/agent/sitePolicy';
 
 const httpError = (status: number) => Object.assign(new Error(`HTTP ${status}`), { status });
 
@@ -42,7 +41,7 @@ test('503/500 rotate; 401 does not', async () => {
   );
 });
 
-test('single key 429 backs off 15s/30s/60s then succeeds', async () => {
+test('single key 429 backs off 15s/20s/20s (Phase 1 wait cap) then succeeds', async () => {
   resetKeyRotation();
   const waits: number[] = [];
   let calls = 0;
@@ -54,15 +53,5 @@ test('single key 429 backs off 15s/30s/60s then succeeds', async () => {
     },
   );
   assert.equal(result, 'done');
-  assert.deepEqual(waits, [15_000, 30_000, 60_000]);
-});
-
-test('trusted domains parse and match exact + subdomains only', () => {
-  const domains = parseTrustedDomains('tradingview.com, www.example.org *.foo.io junk');
-  assert.deepEqual(domains, ['tradingview.com', 'example.org', 'foo.io']);
-  assert.equal(isTrustedDomain('www.tradingview.com', domains), true);
-  assert.equal(isTrustedDomain('in.tradingview.com', domains), true);
-  assert.equal(isTrustedDomain('tradingview.com.evil.com', domains), false);
-  assert.equal(isTrustedDomain('nottradingview.com', domains), false);
-  assert.equal(isTrustedDomain(null, domains), false);
+  assert.deepEqual(waits, [15_000, 20_000, 20_000]);
 });

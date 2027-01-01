@@ -129,8 +129,6 @@ export type BackupSettings = Partial<{
   /** Missing in backups made before these settings existed (left as it is on restore). */
   maxSteps: number;
   keepLastScreenshots: number;
-  remoteWatcherUrl: string;
-  remoteWatcherAutoSync: boolean;
   /**
    * True in backups made after the retired example lines were taken out on the phone (agent/retiredInstructions.ts);
    * without it, restoring removes them from customInstructions as the phone did.
@@ -492,7 +490,6 @@ export const BOOLEAN_SETTINGS = [
   'showCost',
   'showActionMarker',
   'customImages',
-  'remoteWatcherAutoSync',
 ] as const;
 
 function parseSettings(v: unknown): BackupSettings | undefined {
@@ -522,8 +519,6 @@ function parseSettings(v: unknown): BackupSettings | undefined {
   if (typeof v.maxSteps === 'number' && Number.isFinite(v.maxSteps)) out.maxSteps = v.maxSteps;
   if (typeof v.keepLastScreenshots === 'number' && Number.isFinite(v.keepLastScreenshots))
     out.keepLastScreenshots = v.keepLastScreenshots;
-  if (typeof v.remoteWatcherUrl === 'string' && /^https:\/\/[^\s]{1,2000}$/.test(v.remoteWatcherUrl))
-    out.remoteWatcherUrl = v.remoteWatcherUrl;
   const theme = oneOf(v.theme, ['system', 'light', 'dark'] as const);
   if (theme) out.theme = theme;
   const position = oneOf(v.addressBarPosition, ['top', 'bottom'] as const);

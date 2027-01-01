@@ -30,7 +30,7 @@ import type { Db } from '../storage/db';
 import { HiddenNeedle, redactHidden } from './hiddenValues';
 import { Memory, MemoryStore } from './memory';
 import { PersonalKind } from './personalData';
-import { decide, Decision, isTrustedDomain, policyName, SiteLevel, SitePolicy, siteKey } from './sitePolicy';
+import { decide, Decision, policyName, SiteLevel, SitePolicy, siteKey } from './sitePolicy';
 import { enterGate, pressGate, requestApprovalTool, secretFieldGate, type OutwardApproval } from './approvalTool';
 import { CARD_NUMBER_TEXT, containsCardNumber, type ApprovalGrants } from './outwardApproval';
 import { isLoggedCall, toolSpec, withScheme, type Gate, type ToolSpec } from './toolTable';
@@ -54,7 +54,6 @@ import { siteRulesStep, scriptStep, pageCustomStep, pageTool } from './tools/pag
 import { offerCallLog, offerCallTool, draftSmsLog, draftSmsTool, draftWhatsAppLog, draftWhatsAppTool } from './tools/phone';
 import { hiddenNeedlesFor, isViewSource, AgentTabClosedError, tabClosed } from './tools/shared';
 import { readTab, tabsTool } from './tools/tabs';
-import { watchChartSignalTool } from './tools/chartWatch';
 
 export { describeToolCall } from './tools/describe';
 
@@ -84,7 +83,6 @@ export type ToolContext = {
    */
   confirmByDefault?: boolean | (() => boolean);
   /** Auto-Approve Trusted Domains (settings): action confirmations are skipped on these domains (exact/subdomain). Blocked/read-only refusals and payment/publish/script approvals still apply. */
-  autoApproveDomains?: string[] | (() => string[]);
   /** Per-site permissions (allow, ask, read-only, blocked). */
   sites?: SitePolicy;
   /** Browsing history search (search_history); absent in tests or when unavailable. */
@@ -254,12 +252,9 @@ function confirmsByDefault(ctx: ToolContext): boolean {
   return typeof setting === 'function' ? setting() : (setting ?? true);
 }
 
-/** Site decision, with Auto-Approve Trusted Domains skipping only the confirmation prompt. */
+/** Site decision (no blanket domain approval: confirmations are never skipped by domain). */
 function decisionFor(name: string, input: Record<string, unknown>, host: string | null, level: SiteLevel, ctx: ToolContext): Decision {
-  const decision = decide(policyName(name, input), host, level, ctx.confirm ? confirmsByDefault(ctx) : false);
-  if (decision.kind !== 'confirm') return decision;
-  const domains = typeof ctx.autoApproveDomains === 'function' ? ctx.autoApproveDomains() : (ctx.autoApproveDomains ?? []);
-  return isTrustedDomain(host, domains) ? { kind: 'run' } : decision;
+  return decide(policyName(name, input), host, level, ctx.confirm ? confirmsByDefault(ctx) : false);
 }
 
 /** The page a call acts on (its site decides the permission and is written in the action history), or null. */
@@ -338,16 +333,6 @@ export async function executeTool(name: string, input: Record<string, unknown>, 
   }
   if (!needles.length) return result;
   return { ...result, content: redactHidden(result.content, needles) };
-}
-
-/** click_at's point as fractions of the visible area, as runTool computes it; null when it can't run. */
-function clickAtPoint(name: string, input: Record<string, unknown>, tab: Tab): { fx: number; fy: number } | null {
-  const size = tab.modelScreenshotSize;
-  if (name !== 'click_at' || !size) return null;
-  const x = Number(input.x);
-  const y = Number(input.y);
-  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
-  return { fx: x / size.width, fy: y / size.height };
 }
 
 /**
@@ -466,7 +451,7 @@ async function executeUnredacted(name: string, input: Record<string, unknown>, c
         ? input.submit === true
           ? await enterGate(input, ctx, page, !!hidden)
           : null
-        : await pressGate(name as 'click' | 'click_at', input, ctx, page, clickAtPoint(name, input, page));
+        : await pressGate(name as 'click', input, ctx, page);
     if (out?.kind === 'refuse') return record(out.output);
     approvedPress = out?.kind === 'approved';
   }
@@ -543,7 +528,6 @@ const IN_TAB_TOOLS = table<InTabTool>([
   ['upload_image', (_name, input, ctx, tab) => uploadImageTool(input, ctx, tab)],
   ['upload_file', (_name, input, ctx, tab) => uploadFileTool(input, ctx, tab)],
   ['request_approval', (_name, input, ctx, tab) => requestApprovalTool(input, ctx, tab)],
-  ['watch_chart_signal', (_name, input, ctx, tab) => watchChartSignalTool(input, ctx, tab)],
 ]);
 
 /**

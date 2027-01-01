@@ -1,13 +1,10 @@
 import { Platform } from 'react-native';
-import { waitForForeground } from '../utils/foreground';
 import { t } from '../i18n';
-import { sleep } from '../utils/sleep';
 import { wellFormedJson } from '../utils/wellFormed';
 import { classifyFailure, type FailureKind, serverMessage } from './serverError';
 import { createSseDecoder, type SseEvent } from './sse';
-import { readOrStall, StreamStalledError } from './stall';
-
-const MAX_RETRIES = 3;
+import { readOrStall } from './stall';
+import { isPrivateHost } from './customEndpoint';
 
 /**
  * The provider answered with an error status; `code` is its machine-readable error code, when it gave one, and `kind`
@@ -26,13 +23,19 @@ export class ApiError extends Error {
 }
 
 /**
- * The app's own requests to AI providers are https-only. Android release builds allow cleartext for the pages the user
- * opens over http (plugins/withCleartextBrowsing.js), so this is where http is refused for them; iOS allows http to a
- * local custom endpoint (App Transport Security's local-networking exception, src/ai/custom.ts).
+ * Provider requests are https-only, except plain http to a private/loopback host on iOS
+ * (ATS local-networking exception). Enforced at dispatch, not only when the endpoint was
+ * saved, so a restored/imported public cleartext endpoint is still rejected.
  */
-function assertSecure(url: string) {
-  if (/^https:\/\//i.test(url) || (Platform.OS === 'ios' && /^http:\/\//i.test(url))) return;
+export function assertSecureUrl(url: string): void {
+  if (/^https:\/\//i.test(url)) return;
+  const m = /^http:\/\/(\[[0-9a-f:.]+\]|[a-z0-9.-]+)(?::\d+)?(?:[/?#]|$)/i.exec(url.trim());
+  const host = m ? m[1].replace(/^\[|\]$/g, '').toLowerCase() : '';
+  if (m && Platform.OS === 'ios' && isPrivateHost(host)) return;
   throw new Error(t('custom.httpsOnlyAndroid'));
+}
+function assertSecure(url: string) {
+  assertSecureUrl(url);
 }
 
 /** The longest wait before a retry, whatever the server asks for: the user is watching the answer start. */
@@ -51,47 +54,25 @@ export function retryDelay(attempt: number, retryAfter: string | null, now = Dat
 }
 
 /**
- * POSTs JSON with retries for rate limits, overloads and requests cut off
- * when the OS suspended the app. Resolves with a successful response.
+ * POSTs JSON exactly once. Retries live in ONE layer only (ai/keyRotation.ts, bounded by the
+ * per-task AttemptBudget) so http x rotation can never multiply attempts.
  */
-async function postWithRetry(
+async function postOnce(
   url: string,
   headers: Record<string, string>,
   body: unknown,
   signal: AbortSignal,
 ): Promise<Response> {
   assertSecure(url);
-  // Every own-key request goes through here: no lone surrogate reaches the provider's strict JSON parser, even from a
-  // conversation stored with one by an older version (utils/wellFormed.ts).
   const payload = wellFormedJson(body);
-
-  for (let attempt = 0; ; attempt++) {
-    let res: Response;
-    try {
-      res = await fetch(url, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', ...headers },
-        body: payload,
-        signal,
-      });
-    } catch (e) {
-      if (signal.aborted || attempt >= MAX_RETRIES) throw e;
-      await waitForForeground(signal);
-      // With the signal: Stop ends the wait at once instead of sitting out the pause.
-      await sleep(1000 * 2 ** attempt, signal);
-      continue;
-    }
-
-    if (res.ok) return res;
-
-    const retryable = res.status === 429 || res.status === 529 || res.status >= 500;
-    if (retryable && attempt < MAX_RETRIES) {
-      await sleep(retryDelay(attempt, res.headers.get('retry-after')), signal);
-      continue;
-    }
-
-    throw await toApiError(res);
-  }
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...headers },
+    body: payload,
+    signal,
+  });
+  if (res.ok) return res;
+  throw await toApiError(res);
 }
 
 /**
@@ -136,14 +117,14 @@ export async function postJson<T>(
   body: unknown,
   signal: AbortSignal,
 ): Promise<T> {
-  const res = await postWithRetry(url, headers, body, signal);
+  const res = await postOnce(url, headers, body, signal);
   return (await res.json()) as T;
 }
 
 /**
- * POSTs a streaming request and hands each server-sent event to onEvent as it arrives.
- * Retries like postJson, but only until the first event: after that, a retry would
- * repeat text the user has already seen. A stream with no data for ten minutes ends with a timeout (stall.ts).
+ * POSTs a streaming request once and hands each server-sent event to onEvent as it arrives.
+ * No retry here: the single retry layer is ai/keyRotation.ts (attempt-budget bounded), and a
+ * stream that already delivered events is never repeated.
  */
 export async function postSse(
   url: string,
@@ -152,28 +133,14 @@ export async function postSse(
   signal: AbortSignal,
   onEvent: (event: SseEvent) => void,
 ): Promise<void> {
-  for (let attempt = 0; ; attempt++) {
-    const res = await postWithRetry(url, { accept: 'text/event-stream', ...headers }, body, signal);
-    if (!res.body) throw new Error('Streaming is not supported here');
-    const reader = res.body.getReader();
-    const decoder = createSseDecoder();
-    let received = false;
-    try {
-      for (;;) {
-        const { done, value } = await readOrStall(reader);
-        if (done) break;
-        for (const event of decoder.push(value)) {
-          received = true;
-          onEvent(event);
-        }
-      }
-      decoder.end().forEach(onEvent);
-      return;
-    } catch (e) {
-      // A silent stream is not repeated: the provider may still be working on (and billing) the first request.
-      if (signal.aborted || received || attempt >= MAX_RETRIES || e instanceof StreamStalledError) throw e;
-      await waitForForeground(signal);
-      await sleep(1000 * 2 ** attempt, signal);
-    }
+  const res = await postOnce(url, { accept: 'text/event-stream', ...headers }, body, signal);
+  if (!res.body) throw new Error('Streaming is not supported here');
+  const reader = res.body.getReader();
+  const decoder = createSseDecoder();
+  for (;;) {
+    const { done, value } = await readOrStall(reader);
+    if (done) break;
+    for (const event of decoder.push(value)) onEvent(event);
   }
+  decoder.end().forEach(onEvent);
 }

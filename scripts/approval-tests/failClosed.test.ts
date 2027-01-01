@@ -98,16 +98,13 @@ test('a click is refused when the press context or the composed text cannot be r
   for (const command of ['pressContext', 'pressComposed']) {
     for (const mode of MODES) {
       const ctx = ctxOf();
-      const gate = await pressGate('click', { ref: 5 }, any(ctx), any(fakeTab(command, mode)), null);
+      const gate = await pressGate('click', { ref: 5 }, any(ctx), any(fakeTab(command, mode)));
       assert.equal(gate.kind, 'refuse', `${command} ${mode}`);
       assert.match(any(gate).output.content, /couldn't check what this press does.*Nothing was done/s, `${command} ${mode}`);
-      // The same at a point on the screen.
-      const at = await pressGate('click_at', {}, any(ctx), any(fakeTab(command, mode)), { fx: 0.5, fy: 0.5 });
-      assert.equal(at.kind, 'refuse', `click_at ${command} ${mode}`);
     }
   }
   // With whole answers the ordinary press goes ahead.
-  assert.deepEqual(await pressGate('click', { ref: 5 }, any(ctxOf()), any(fakeTab('x', 'ok')), null), { kind: 'none' });
+  assert.deepEqual(await pressGate('click', { ref: 5 }, any(ctxOf()), any(fakeTab('x', 'ok'))), { kind: 'none' });
 });
 
 test('an approved press is refused when the page cannot confirm it is still what the user approved', async () => {
@@ -127,10 +124,10 @@ test('an approved press is refused when the page cannot confirm it is still what
       const ctx = ctxOf();
       const approved = await requestApprovalTool(request, any(ctx), any(fakeTab('none', 'ok')));
       assert.equal(approved.isError, false, `${command}: ${approved.content}`);
-      const gate = await pressGate('click', { ref: 5 }, any(ctx), any(fakeTab(command, mode)), null);
+      const gate = await pressGate('click', { ref: 5 }, any(ctx), any(fakeTab(command, mode)));
       assert.equal(gate.kind, 'refuse', `${command} ${mode}`);
       // Used up: a second try is checked from the start, not let through.
-      assert.notEqual((await pressGate('click', { ref: 5 }, any(ctx), any(fakeTab(command, mode)), null)).kind, 'approved');
+      assert.notEqual((await pressGate('click', { ref: 5 }, any(ctx), any(fakeTab(command, mode)))).kind, 'approved');
     }
   }
 });

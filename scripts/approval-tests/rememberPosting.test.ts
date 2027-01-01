@@ -70,8 +70,8 @@ test('a remembered site posts without the dialog, keyed by the site key, and the
   assert.equal(out.notice?.tone, 'info');
   assert.ok(out.notice?.text);
   // The press is checked again (PAY-4) and used up (PAY-3).
-  assert.deepEqual(await pressGate('click', { ref: 5 }, any(ctx), any(fakeTab()), null), { kind: 'approved' });
-  assert.notEqual((await pressGate('click', { ref: 5 }, any(ctx), any(fakeTab()), null)).kind, 'approved');
+  assert.deepEqual(await pressGate('click', { ref: 5 }, any(ctx), any(fakeTab())), { kind: 'approved' });
+  assert.notEqual((await pressGate('click', { ref: 5 }, any(ctx), any(fakeTab()))).kind, 'approved');
 });
 
 test('a form post on a remembered site skips the dialog too', async () => {
@@ -112,7 +112,7 @@ test('the text read from the field must still match: a mismatch asks nothing and
 test('the text changed after a remembered grant: the press is refused (PAY-4)', async () => {
   const ctx = ctxOf(['social.test']);
   assert.equal((await requestApprovalTool(COMMENT, any(ctx), any(fakeTab()))).isError, false);
-  const gate = await pressGate('click', { ref: 5 }, any(ctx), any(fakeTab('Something else entirely')), null);
+  const gate = await pressGate('click', { ref: 5 }, any(ctx), any(fakeTab('Something else entirely')));
   assert.equal(gate.kind, 'refuse');
 });
 

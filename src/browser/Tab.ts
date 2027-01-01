@@ -58,7 +58,6 @@ export type PageCommand =
   | 'readPage'
   | 'readSource'
   | 'click'
-  | 'clickAt'
   | 'type'
   | 'select'
   | 'scroll'
@@ -112,13 +111,12 @@ export type PageCommand =
   | 'enterFacts'
   | 'scriptFacts'
   | 'scriptSnapshot'
-  | 'watchChartSignal'
   | 'back';
 
 /** Commands that search the text on screen: in reader mode they run in the reader view. */
 const READER_COMMANDS = new Set<PageCommand>(['findInPage', 'findStep', 'clearFind']);
 /** Commands that act on the page itself: reader mode closes first, so the user sees what happens. */
-const PAGE_ACTIONS = new Set<PageCommand>(['click', 'clickAt', 'type', 'select', 'scroll', 'scrollTo', 'captureBegin', 'fileAssign']);
+const PAGE_ACTIONS = new Set<PageCommand>(['click', 'type', 'select', 'scroll', 'scrollTo', 'captureBegin', 'fileAssign']);
 
 /** Reader mode for the page on screen: its extracted article, shown over the (untouched) page. */
 export type ReaderState = { article: ReaderArticle; pageKey: string };
@@ -248,7 +246,7 @@ export class Tab {
   /** Goes up with every new preview, so a card knows it changed without comparing the picture itself. */
   thumbnailVersion = 0;
   /**
-   * Pixel size of the last screenshot shown to the model, so click_at can map its coordinates, and the window's size
+   * Pixel size of the last screenshot shown to the model, so screenshots can be sized, and the window's size
    * then (windowKey): once the screen turns, the coordinates no longer match the page.
    */
   modelScreenshotSize: { width: number; height: number; window: string } | null = null;
@@ -1019,6 +1017,7 @@ export class Tab {
    * is sent once more together with the script.
    */
   async run<T = unknown>(command: PageCommand, args: unknown[] = [], timeoutMs = 10000, signal?: AbortSignal): Promise<T> {
+    timeoutMs = Math.min(timeoutMs, 20_000); // frozen V1 bound: no UI/bridge wait over 20s
     throwIfStopped(signal);
     if (PAGE_ACTIONS.has(command)) this.closeReader();
     if (this.crashed) throw new Error(PAGE_GONE_ERROR);
@@ -1073,6 +1072,7 @@ export class Tab {
    * Not while the app is in the background (the approval needs the screen anyway).
    */
   runScript<T = unknown>(build: (nonce: string, id: string) => string, timeoutMs: number): Promise<T> {
+    timeoutMs = Math.min(timeoutMs, 20_000);
     const webview = this.webview;
     if (!webview || this.isNewTab) return Promise.reject(new Error('The tab is not ready'));
     this.closeReader();

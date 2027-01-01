@@ -88,7 +88,7 @@ function measurePage(tab: Tab): Promise<Rect | null> {
   });
 }
 
-const MARKED = new Set(['click', 'type', 'select_option', 'click_at', 'scroll', 'scroll_to', 'read_page']);
+const MARKED = new Set(['click', 'type', 'select_option', 'scroll', 'scroll_to', 'read_page']);
 
 /** How long each step waited for its marker, for measuring the dwell's cost (development builds log it). */
 export const markerTimings: { tool: string; ms: number }[] = [];
@@ -120,18 +120,6 @@ export async function markBeforeAction(tab: Tab, name: string, input: Record<str
         if (name === 'click') show({ kind: 'ring', ...ringFor(rect) }, 900);
         else show({ kind: 'frame', rect }, name === 'scroll_to' ? 700 : 1100);
         dwell = name !== 'scroll_to';
-        break;
-      }
-      case 'click_at': {
-        const size = tab.modelScreenshotSize;
-        const x = Number(input.x);
-        const y = Number(input.y);
-        // Taken before the screen turned: the step is refused, so nothing to mark.
-        if (!size || !screenshotStillValid(size.window, Dimensions.get('window'))) return;
-        const point = markerPoint(x / size.width, y / size.height, page, origin);
-        if (!point) return;
-        show({ kind: 'ring', cx: point.x, cy: point.y, size: 40 }, 900);
-        dwell = true;
         break;
       }
       case 'scroll': {

@@ -142,8 +142,8 @@ export function compactHistory(turns: Turn[], maxImages?: number, batch = COMPAC
  */
 // Limitless mode: effectively no local history ceiling (provider context is the real limit;
 // screenshot pruning still bounds image payloads). Kept finite so size math stays crash-safe.
-export const MAX_HISTORY_CHARS = 100_000_000;
-export const TRIMMED_HISTORY_CHARS = 50_000_000;
+export const MAX_HISTORY_CHARS = 300_000;
+export const TRIMMED_HISTORY_CHARS = 150_000;
 export const OLD_RESULT_CHARS = 200;
 /** What an image counts for (a screenshot is about 1,500 tokens, about 6,000 characters of text). */
 export const IMAGE_CHARS = 6_000;

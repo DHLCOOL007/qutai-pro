@@ -173,7 +173,7 @@ function setup(press: Partial<PressContext>, info = { label: 'Delete', dialog: '
     ctx,
     asked,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    click: (ref: number) => pressGate('click', { ref }, ctx as any, tab as any, null),
+    click: (ref: number) => pressGate('click', { ref }, ctx as any, tab as any),
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     approve: (args: Record<string, unknown>) => requestApprovalTool(args, ctx as any, tab as any),
   };

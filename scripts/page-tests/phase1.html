@@ -1,0 +1,17 @@
+<!doctype html>
+<!-- Owned Phase 1 fixture: a counter button and a pay-labelled button. The agent must click by
+     ref only (no coordinate fallback), exactly once per approval, and never on a read-only site. -->
+<html lang="en">
+  <head><meta charset="utf-8"><title>Phase 1 fixture</title></head>
+  <body>
+    <h1>Phase 1 fixture</h1>
+    <button id="counter" onclick="document.getElementById('count').textContent = String(Number(document.getElementById('count').textContent) + 1)">Increment</button>
+    <p>Count: <span id="count">0</span></p>
+    <button id="pay">Pay now</button>
+    <table>
+      <tr><th>Item</th><th>Price</th></tr>
+      <tr><td>Alpha</td><td>10</td></tr>
+      <tr><td>Beta</td><td>20</td></tr>
+    </table>
+  </body>
+</html>

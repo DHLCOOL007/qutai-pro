@@ -100,7 +100,7 @@ function setup(over: Partial<Page> = {}, opts: { payments?: boolean; answer?: bo
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     approve: (input: Record<string, unknown>) => requestApprovalTool(input, ctx as any, tab as any),
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    press: (ref: number) => pressGate('click', { ref }, ctx as any, tab as any, null),
+    press: (ref: number) => pressGate('click', { ref }, ctx as any, tab as any),
   };
 }
 
@@ -262,16 +262,13 @@ test('pay: the setting turned off after the approval → the press is refused', 
   assert.match((gate as { output: { content: string } }).output.content, /left to the user/);
 });
 
-test('a final payment button pressed without approval is refused, by ref or at a point', async () => {
+test('a final payment button pressed without approval is refused', async () => {
   const off = setup();
   const gate = await off.press(9);
   assert.equal(gate.kind, 'refuse');
   assert.match((gate as { output: { content: string } }).output.content, /left to the user/);
   const on = setup({}, { payments: true });
   assert.match(((await on.press(9)) as { output: { content: string } }).output.content, /Call request_approval with kind "pay"/);
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const atPoint = await pressGate('click_at', {}, on.ctx as any, { ...on.tab, run: async (c: string) => (c === 'pressContext' ? pressContextOf({ label: 'Place your order' }) : nothingComposed('Place your order')) } as any, { fx: 0.5, fy: 0.5 });
-  assert.match((atPoint as { output: { content: string } }).output.content, /only be pressed with click and its ref/);
   // Other buttons are not touched.
   assert.deepEqual(await off.press(5), { kind: 'none' });
 });

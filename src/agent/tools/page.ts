@@ -286,38 +286,10 @@ export async function pageTool(name: string, input: Record<string, unknown>, ctx
         tab.modelScreenshotSize = { width, height, window: windowKey(Dimensions.get('window')) };
         return {
           content:
-            `Screenshot of the visible area of ${tab.url} (${width}×${height} pixels). ` +
-            'To click something that has no ref, call click_at with x and y in these pixels.',
+            `Screenshot of the visible area of ${tab.url} (${width}×${height} pixels).`,
           isError: false,
           images: [image],
         };
-      }
-      case 'click_at': {
-        const size = tab.modelScreenshotSize;
-        if (!size)
-          return { content: 'Call view_screenshot first; click_at uses its pixel coordinates.', isError: true };
-        if (!screenshotStillValid(size.window, Dimensions.get('window'))) {
-          tab.modelScreenshotSize = null;
-          return {
-            content:
-              'The screen turned or changed size after that screenshot, so its coordinates no longer match the page. ' +
-              'Call view_screenshot again.',
-            isError: true,
-          };
-        }
-        const x = Number(input.x);
-        const y = Number(input.y);
-        if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || x > size.width || y > size.height) {
-          return {
-            content: `x and y must be inside the screenshot (0–${size.width}, 0–${size.height}).`,
-            isError: true,
-          };
-        }
-        const result = await tab.run<string>('clickAt', [x / size.width, y / size.height], undefined, ctx.signal);
-        // The page may have changed; old coordinates are no longer reliable.
-        tab.modelScreenshotSize = null;
-        await tab.settle(ctx.signal);
-        return { content: `${result}. Take a new screenshot to see the result.`, isError: false };
       }
       case 'read_aloud': {
         const text = typeof input.text === 'string' ? input.text.trim() : '';

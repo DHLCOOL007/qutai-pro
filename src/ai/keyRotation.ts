@@ -1,9 +1,12 @@
+import { AttemptBudget, AttemptBudgetExceededError } from './attemptBudget';
 /**
  * Multi-key auto-rotation (Settings API key fields accept several keys, comma- or
  * newline-separated). On HTTP 429/503/500 the failing key goes on cooldown (65s for 429,
  * shorter for 5xx) and the request is immediately retried with the next healthy key, so the
  * agent loop never stops for a rate limit. With a single key, 429 waits with backoff
- * (15s -> 30s -> 60s, up to 3 retries). Non-retryable 4xx (400/401/403...) never rotate.
+ * (bounded backoff, waits capped at 20s). This is the ONLY retry layer (ai/http.ts dispatches
+ * once); every attempt claims from the shared per-task AttemptBudget (25 incl. retries), and one
+ * request makes at most MAX_ATTEMPTS_PER_REQUEST attempts. Non-retryable 4xx never rotate.
  * Keys are never logged; cooldown state is keyed by a non-reversible fingerprint.
  */
 
@@ -67,11 +70,13 @@ export function errorStatus(e: unknown): number | null {
   return typeof status === 'number' && status > 0 ? status : null;
 }
 
-export const ROTATE_STATUSES = new Set([429, 500, 503]);
+export const ROTATE_STATUSES = new Set([429, 500, 503, 529]);
+export const MAX_ATTEMPTS_PER_REQUEST = 4;
+export const MAX_RETRY_WAIT_MS = 20_000;
 export function cooldownMsFor(status: number): number {
   return status === 429 ? 65_000 : status === 503 ? 15_000 : 5_000;
 }
-export const SINGLE_KEY_429_BACKOFF_MS = [15_000, 30_000, 60_000];
+export const SINGLE_KEY_429_BACKOFF_MS = [15_000, 20_000, 20_000];
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -93,65 +98,84 @@ export type RotationOptions = {
   /** Raw key field from settings (may hold several keys). */
   keyField: string;
   signal?: AbortSignal;
+  /** Shared per-task attempt budget; every attempt claims one. */
+  budget?: AttemptBudget;
   /** Injectable for tests. */
   now?: () => number;
   sleepFn?: (ms: number, signal?: AbortSignal) => Promise<void>;
 };
 
 /**
- * Runs `attempt(key)` with rotation/retry. With 0 keys (custom endpoint without a key, Qutai
- * Credits) it runs once with ''. Throws the last error when retries are exhausted.
+ * Runs `attempt(key)` with rotation/retry — the single retry layer for provider requests.
+ * Each attempt claims from opts.budget (when given) and one request is capped at
+ * MAX_ATTEMPTS_PER_REQUEST attempts, so retries can never multiply across layers.
+ * Retryable: 429/500/503/529 and network errors (no HTTP status). 0 keys runs with ''.
  */
 export async function withKeyRotation<T>(opts: RotationOptions, attempt: (key: string) => Promise<T>): Promise<T> {
   const keys = parseApiKeys(opts.keyField);
   const now = opts.now ?? Date.now;
   const wait = opts.sleepFn ?? sleep;
+  let attempts = 0;
+  const run = async (key: string): Promise<T> => {
+    attempts++;
+    opts.budget?.claim();
+    return attempt(key);
+  };
+  const retryable = (e: unknown): boolean => {
+    if (e instanceof AttemptBudgetExceededError || opts.signal?.aborted) return false;
+    const status = errorStatus(e);
+    return status === null || ROTATE_STATUSES.has(status);
+  };
+
   if (keys.length <= 1) {
     const key = keys[0] ?? '';
     let retries = 0;
     for (;;) {
       try {
-        const result = await attempt(key);
+        const result = await run(key);
         if (keys.length === 1) {
           activeIndex.set(opts.provider, 0);
           emit();
         }
         return result;
       } catch (e) {
-        if (errorStatus(e) === 429 && retries < SINGLE_KEY_429_BACKOFF_MS.length && !opts.signal?.aborted) {
-          await wait(SINGLE_KEY_429_BACKOFF_MS[retries++], opts.signal);
-          continue;
-        }
-        throw e;
+        if (!retryable(e) || attempts >= MAX_ATTEMPTS_PER_REQUEST) throw e;
+        const backoff =
+          errorStatus(e) === 429
+            ? SINGLE_KEY_429_BACKOFF_MS[Math.min(retries, SINGLE_KEY_429_BACKOFF_MS.length - 1)]
+            : Math.min(1000 * 2 ** retries, MAX_RETRY_WAIT_MS);
+        retries++;
+        await wait(backoff, opts.signal);
       }
     }
   }
 
   let start = Math.min(activeIndex.get(opts.provider) ?? 0, keys.length - 1);
   let lastError: unknown;
-  // Up to 3 rounds over the key list; between rounds wait for the earliest cooldown to end.
-  for (let round = 0; round < 3; round++) {
-    for (let n = 0; n < keys.length; n++) {
+  for (let round = 0; round < 3 && attempts < MAX_ATTEMPTS_PER_REQUEST; round++) {
+    for (let n = 0; n < keys.length && attempts < MAX_ATTEMPTS_PER_REQUEST; n++) {
       const idx = (start + n) % keys.length;
       const fp = fingerprint(opts.provider, keys[idx]);
       if ((cooldownUntil.get(fp) ?? 0) > now()) continue;
       activeIndex.set(opts.provider, idx);
       emit();
       try {
-        return await attempt(keys[idx]);
+        return await run(keys[idx]);
       } catch (e) {
         lastError = e;
+        if (!retryable(e)) throw e;
         const status = errorStatus(e);
-        if (status === null || !ROTATE_STATUSES.has(status) || opts.signal?.aborted) throw e;
-        cooldownUntil.set(fp, now() + cooldownMsFor(status));
+        if (status !== null) cooldownUntil.set(fp, now() + cooldownMsFor(status));
         emit();
-        // Immediately try the next healthy key.
       }
     }
-    // Every key is cooling down: wait for the earliest one, then another round.
+    if (attempts >= MAX_ATTEMPTS_PER_REQUEST) break;
+    // Every key cooling down: wait (capped at 20s) for the earliest, else surface the error
+    // rather than sleeping past the frozen wait bound.
     const earliest = Math.min(...keys.map((k) => cooldownUntil.get(fingerprint(opts.provider, k)) ?? 0));
     const waitMs = earliest - now();
     if (round < 2 && waitMs > 0 && !opts.signal?.aborted) {
+      if (waitMs > MAX_RETRY_WAIT_MS) break;
       start = keys.findIndex((k) => (cooldownUntil.get(fingerprint(opts.provider, k)) ?? 0) === earliest);
       await wait(waitMs, opts.signal);
     }

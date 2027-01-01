@@ -44,9 +44,11 @@ import type { AgentEvent, Source } from './types';
 import { cutText } from '../utils/wellFormed';
 import { randomBase36 } from '../utils/ids';
 import { untilStopped } from '../utils/sleep';
+import { clampTaskSteps, LoopDetector, stepSignature, TASK_DEADLINE_MS } from './limits';
+import { AttemptBudget } from '../ai/attemptBudget';
 
-/** Own-key step cap default: 0 = UNLIMITED; Settings › Assistant › Max Steps overrides it (0, or 10..20000). */
-const MAX_STEPS = 0;
+/** Frozen V1 step cap: default 20, hard max 50 (agent/limits.ts). Zero is never infinite. */
+const MAX_STEPS = 20;
 // The prompt parts live in systemPrompt.ts (exported to the agent profile for Qutai Credits); re-exported here for
 // the screens that show them.
 export { LAST_STEP_PROMPT, RESEARCH_PROMPT, WEB_SEARCH_PROMPT };
@@ -59,7 +61,7 @@ export const NO_IMAGE_INPUT =
 export const NO_IMAGE_INPUT_ATTACHMENT =
   "This model can't take images, so the attachment can't be shown. Tell the user to switch to a model that takes " +
   'images (the model under the panel title) if they want you to look at it.';
-/** Research reads many pages; it uses the same Max Steps setting as a normal task. */
+/** Research uses the same frozen step cap as a normal task. */
 const MAX_RESEARCH_STEPS = MAX_STEPS;
 /** Tools whose result shows the agent the page's content, which makes the page a source. */
 const READING_TOOLS = new Set(['read_page', 'read_source', 'view_screenshot']);
@@ -232,17 +234,24 @@ async function runSteps(opts: AgentOptions, meter: ReturnType<typeof createAnswe
   };
 
   const serverSteps = opts.research ? opts.serverLimits?.maxResearchSteps : opts.serverLimits?.maxSteps;
-  const maxSteps = serverSteps ?? opts.maxSteps ?? (opts.research ? MAX_RESEARCH_STEPS : MAX_STEPS);
-  const unlimited = maxSteps === 0;
+  const maxSteps = clampTaskSteps(serverSteps ?? opts.maxSteps ?? (opts.research ? MAX_RESEARCH_STEPS : MAX_STEPS));
+  const deadline = Date.now() + TASK_DEADLINE_MS;
+  const attemptBudget = new AttemptBudget(25);
+  const loopDetector = new LoopDetector();
   // Qutai Credits: the continuation of the answer that paused in the last step, sent with this one.
   let continuation: RelayPause | null = null;
   const pauseEnds = () => {
     flushSources();
     onEvent({ type: 'info', icon: 'pause', text: t('credits.pauseStopped') });
   };
-  for (let step = 0; unlimited || step < maxSteps; step++) {
+  for (let step = 0; step < maxSteps; step++) {
     await pauseWhileBackgrounded();
     if (signal.aborted) return;
+    if (Date.now() > deadline) {
+      flushSources();
+      onEvent({ type: 'error', text: '[TASK_DEADLINE_EXCEEDED] The task reached its 180-second limit and stopped.' });
+      return;
+    }
     // The continuation ran out while the task waited (in the background, for the user): it can't go on.
     if (continuation && continuation.expiresAt <= Date.now()) return pauseEnds();
 
@@ -262,7 +271,7 @@ async function runSteps(opts: AgentOptions, meter: ReturnType<typeof createAnswe
       whileRequestInFlight(holdKey, () => provider.call({
         apiKey: opts.apiKey,
         model: opts.model,
-        system: prompt.text + (!unlimited && step === maxSteps - 1 ? LAST_STEP_PROMPT : ''),
+        system: prompt.text + (step === maxSteps - 1 ? LAST_STEP_PROMPT : ''),
         tools: opts.memory ? [...TOOLS, ...MEMORY_TOOLS] : TOOLS,
         webSearch: !!opts.webSearch,
         research: opts.research,
@@ -275,6 +284,7 @@ async function runSteps(opts: AgentOptions, meter: ReturnType<typeof createAnswe
           : undefined,
         turns: sendTurns,
         keepLastScreenshots: opts.keepLastScreenshots ?? 2,
+        attemptBudget,
         agent: {
           step,
           ...(prompt.memory ? { memory: prompt.memory.text } : {}),
@@ -517,6 +527,20 @@ async function runSteps(opts: AgentOptions, meter: ReturnType<typeof createAnswe
       });
     }
     turns.push({ role: 'tool_results', results });
+    const loop = loopDetector.observe(stepSignature(reply.toolCalls, results));
+    if (loop.loop) {
+      flushSources();
+      onEvent({
+        type: 'error',
+        text: `[${loop.code}] The assistant repeated the same steps without progress and stopped.`,
+      });
+      return;
+    }
+    if (Date.now() > deadline) {
+      flushSources();
+      onEvent({ type: 'error', text: '[TASK_DEADLINE_EXCEEDED] The task reached its 180-second limit and stopped.' });
+      return;
+    }
     // Stored history is never mutated for pruning: older screenshots are pruned only from the outgoing
     // request copy (agent/history.ts compactHistory + ai/pruneImages.ts in providers.ts).
     opts.onStep?.();

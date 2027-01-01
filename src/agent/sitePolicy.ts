@@ -27,7 +27,6 @@ export const ACTIONS_NEEDING_CONFIRMATION = new Set([
   'navigate',
   'open_tab',
   'click',
-  'click_at',
   'type',
   'select_option',
   'save_screenshot',
@@ -36,7 +35,6 @@ export const ACTIONS_NEEDING_CONFIRMATION = new Set([
 /** Actions that interact with the page; not allowed on read-only sites. */
 const WRITE_ACTIONS = new Set([
   'click',
-  'click_at',
   'type',
   'select_option',
   'download_file',
@@ -116,16 +114,4 @@ function actsOn(sites: { levelFor(host: string): SiteLevel }, site: string, inco
   if (incognito) return false;
   const level = sites.levelFor(site);
   return level !== 'readonly' && level !== 'blocked';
-}
-
-/** Parses the Auto-Approve Trusted Domains setting (comma/space separated hostnames). */
-export function parseTrustedDomains(text: string): string[] {
-  return [...new Set(String(text ?? '').toLowerCase().split(/[\s,;]+/).map((d) => d.trim().replace(/^www\./, '').replace(/^\*\./, '')).filter((d) => /^[a-z0-9.-]+\.[a-z]{2,}$/.test(d)))];
-}
-
-/** Whether `host` is a trusted auto-approve domain (exact or subdomain match). */
-export function isTrustedDomain(host: string | null, domains: string[]): boolean {
-  if (!host) return false;
-  const h = host.toLowerCase().replace(/^www\./, '').split(':')[0];
-  return domains.some((d) => h === d || h.endsWith(`.${d}`));
 }

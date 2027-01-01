@@ -153,9 +153,7 @@ function setup(facts: { press?: PressFacts | null; enter?: FieldFacts | null; fi
     page,
     ctx,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    click: (ref: number) => pressGate('click', { ref }, ctx as any, tab as any, null),
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    clickAt: () => pressGate('click_at', {}, ctx as any, tab as any, { fx: 0.5, fy: 0.9 }),
+    click: (ref: number) => pressGate('click', { ref }, ctx as any, tab as any),
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     enter: (args: Record<string, unknown>) => enterGate(args, ctx as any, tab as any),
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -174,8 +172,6 @@ test('pressing Send after typing a comment, without an approval, is refused befo
   assert.match(out(gate).content, /Call request_approval with kind "publish", field_ref 4/);
   // Shown as a rule, not as a failure.
   assert.equal(out(gate).notice?.tone, 'info');
-  // The same at a point (click_at).
-  assert.match(out(await s.clickAt()).content, /Pressing the button at that point would send/);
 });
 
 test('after the approval the same press goes ahead once; a search box press never asks', async () => {

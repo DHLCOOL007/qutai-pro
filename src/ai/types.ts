@@ -4,6 +4,7 @@ import type { ToolDefinition } from '../agent/types';
 import type { AttachmentInfo } from '../chat/attachments';
 import type { RequestCost } from './cost';
 import type { Usage } from './usage';
+import type { AttemptBudget } from './attemptBudget';
 
 /** `qutai`: Qutai Credits (pro mode only, src/credits/): the requests go through Qutai's relay, paid with credits. */
 export type ProviderId = 'anthropic' | 'openai' | 'gemini' | 'openrouter' | 'custom' | 'qutai';
@@ -106,6 +107,8 @@ export type ModelRequest = {
   turns: Turn[];
   /** Image payloads kept in the outgoing copy (providers.ts prunes older ones); default 2. */
   keepLastScreenshots?: number;
+  /** Shared per-task provider attempt budget (25 incl. retries); set by runAgent. */
+  attemptBudget?: AttemptBudget;
   signal: AbortSignal;
   /** When set, the reply is streamed and text arrives here piece by piece (providers that support it). */
   onText?: (delta: string) => void;

@@ -275,9 +275,6 @@ export function changeNeedsApprovalText(buttonRef: number | null, button: string
 }
 
 /** A tap at a point on a final payment button: only a click by ref can carry an approval. */
-export const PAY_BY_POINT_TEXT =
-  'That point is on what looks like the final payment button; it can only be pressed with click and its ref after request_approval. Nothing was pressed.';
-
 // ---------- Final payment buttons ----------
 
 /** Labels that are the final payment step when they are the whole label (an amount around them is ignored). */

@@ -57,7 +57,7 @@ test('a box partly outside the visible page is clipped; one entirely outside giv
   assert.equal(markerRect({ x: 0, y: 0, width: 1, height: 1 }, { ...view, width: 0 }, origin), null);
 });
 
-test('a click_at point maps the same way and must be inside the page', () => {
+test('an action-marker point maps the same way and must be inside the page', () => {
   assert.deepEqual(markerPoint(0.5, 0.5, view, origin), { x: 180, y: 380 });
   assert.equal(markerPoint(1.2, 0.5, view, origin), null);
 });

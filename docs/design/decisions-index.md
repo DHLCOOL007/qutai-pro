@@ -145,7 +145,7 @@ Moved to Details (ids retired, not reused): `PROD-5`
 | `AI-35` | In pro mode Qutai Credits is listed first among the providers. | Owner | 2026-11-22 |
 | `AI-36` | Sending with no AI set up says "choose an AI provider in Settings" and names no provider. | Owner | 2026-11-23 |
 | `AI-37` | A streamed answer that doesn't end properly is not an answer: Anthropic without its stop reason is an error, half a tool call's arguments runs no tool, ten minutes of silence is a timeout. | Default | 2026-11-26 |
-| `AI-38` | Multi-key auto-rotation: comma/newline-separated keys rotate on 429/503/500 with cooldown; single key backs off on 429; Key i/N badge. | Default |  |
+| `AI-38` | Multi-key auto-rotation is the only retry layer (429/500/503/529, ≤4/request, counted to 25/task, backoff ≤20s); cleartext http private-host iOS only; no cross-provider failover. | Owner | 2027-01-01 |
 
 Moved to Details (ids retired, not reused): `AI-3`, `AI-20`, `AI-23`, `AI-10`, `AI-11`, `AI-12`
 
@@ -564,8 +564,9 @@ Moved to Details (ids retired, not reused): `TABS-3`, `TABS-4`, `TABS-5`, `TABS-
 | `TOOL-32` | "Ask before actions" is read at every tool call; a change during a task applies from its next step | Default | 2026-11-21 |
 | `TOOL-33` | `open_settings` `default_browser` is Android only; on iOS it refuses and opens nothing; profile id changed. | Owner | 2026-11-21 |
 | `TOOL-34` | Only a hidden-value question just answered skips the action confirmation; later uses of the grant are confirmed like any action. | Default | 2026-11-26 |
-| `TOOL-35` | `watch_chart_signal` polls a TradingView chart's DOM in-page (default 1s, zero tokens), leaf-node EMA parsing, FLAT/OPEN/COLLAPSED/UNKNOWN with auto-expand, hot-swappable remote script; `wait`/watch caps 3600s. | Default |  |
-| `TOOL-36` | Auto-Approve Trusted Domains skip action confirmations on matching domains; blocked/read-only and payment/publish/script approvals still apply. | Default |  |
+| `TOOL-35` | Retired (Phase 1): chart watcher / remote JS removed. | Owner | 2027-01-01 |
+| `TOOL-36` | Retired (Phase 1): auto-approve trusted domains removed. | Owner | 2027-01-01 |
+| `TOOL-37` | Phase 1: no watcher/remote or custom JS/coordinate click/auto-approve/untrusted exemptions; legacy data wiped at startup; every tool classified. | Owner | 2027-01-01 |
 
 Moved to Details (ids retired, not reused): `TOOL-4`, `TOOL-18`, `TOOL-28`
 
@@ -1095,7 +1096,7 @@ Moved to Details (ids retired, not reused): `INTRO-7`, `INTRO-13`, `INTRO-15`, `
 | Id | Decision | Status | Date |
 |---|---|---|---|
 | `PERF-3` | The system prompt and tool list stay byte-identical within a task (time, tab and identity go in the user's… | Default |  |
-| `PERF-4` | Qutai Pro limitless mode: Max Steps default 0 = unlimited (or 10–20000), local history/memory ceilings effectively removed; outgoing requests keep the newest screenshots only (Keep Last Screenshots, default 2, 0–20), older ones pruned on the outgoing copy. | Default |  |
+| `PERF-4` | Qutai Pro frozen limits: Max Steps 20 default / 50 hard max, 180s task deadline, 25 provider attempts, loop detection, 20s wait/bridge caps; Keep Last Screenshots 2 (0–20). | Owner | 2027-01-01 |
 | `PERF-5` | Answer-length limits stay as they are (Anthropic 8,192 tokens with no thinking; OpenAI and Gemini 32,000). | Default |  |
 | `PERF-6` | Not done: a one-hour cache, OpenAI's cache key, sending page changes instead of full readings, and changes… | Default |  |
 | `PERF-7` | Today every request sends the full tool list (about 10,000 tokens) with the full descriptions; sending… | **Waiting** |  |

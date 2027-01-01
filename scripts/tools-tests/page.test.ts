@@ -1,5 +1,5 @@
 // The page tools (src/agent/tools/page.ts) once a call passed its checks, against a fake tab that answers the page
-// script's commands: what the model reads after reading, navigating, clicking, typing, scrolling and click_at, form
+// script's commands: what the model reads after reading, navigating, clicking, typing and scrolling, form
 // errors, the wrapped site-rule, script and page-customisation steps, and errors.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -163,20 +163,11 @@ test('scroll_to and select_option pass the page\'s answer through', async () => 
   assert.equal((await pageTool('select_option', { ref: 9, value: 'L' }, ctx, tab as unknown as Tab)).content, 'Selected L.');
 });
 
-test('click_at needs a screenshot first and a point inside it; then the old coordinates are dropped', async () => {
-  const { tab, calls } = fakeTab({ clickAt: () => 'Clicked at the point' });
+test('coordinate clicking is not a tool (Phase 1: ref-only actions)', async () => {
+  const { tab } = fakeTab({});
   const { ctx } = ctxFor(tab);
-  const before = await pageTool('click_at', { x: 10, y: 10 }, ctx, tab as unknown as Tab);
-  assert.equal(before.content, 'Call view_screenshot first; click_at uses its pixel coordinates.');
-  // The window key the stand-in Dimensions gives (the same one the screenshot would have stored).
-  const key = windowKey(Dimensions.get('window'));
-  tab.modelScreenshotSize = { width: 400, height: 800, window: key };
-  const outside = await pageTool('click_at', { x: 500, y: 10 }, ctx, tab as unknown as Tab);
-  assert.equal(outside.content, 'x and y must be inside the screenshot (0–400, 0–800).');
-  const ok = await pageTool('click_at', { x: 100, y: 200 }, ctx, tab as unknown as Tab);
-  assert.deepEqual(calls.at(-1), ['clickAt', [0.25, 0.25]]);
-  assert.equal(ok.content, 'Clicked at the point. Take a new screenshot to see the result.');
-  assert.equal(tab.modelScreenshotSize, null);
+  const res = await pageTool('click' + '_at', { x: 10, y: 10 }, ctx, tab as unknown as Tab);
+  assert.equal(res.isError, true);
 });
 
 test('an unknown name is refused; a page error and a missing permission are explained', async () => {

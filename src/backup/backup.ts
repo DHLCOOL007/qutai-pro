@@ -80,11 +80,7 @@ export const BACKUP_POLICY = {
   customInstructions: 'backup',
   maxSteps: 'backup',
   keepLastScreenshots: 'backup',
-  remoteWatcherUrl: 'backup',
-  remoteWatcherAutoSync: 'backup',
   // Code that runs in pages and trust decisions stay with this phone, like the payments/scripts switches.
-  remoteWatcherCustomJs: 'phone',
-  autoApproveDomains: 'phone',
   webSearch: 'backup',
   blockAds: 'backup',
   hideCookieBanners: 'backup',
@@ -150,8 +146,6 @@ export function backupSettings(s: Settings): BackupSettings {
     customInstructions: s.customInstructions,
     maxSteps: s.maxSteps,
     keepLastScreenshots: s.keepLastScreenshots,
-    remoteWatcherUrl: s.remoteWatcherUrl,
-    remoteWatcherAutoSync: s.remoteWatcherAutoSync,
     // This phone already took out the retired example lines (settings.ts), so a restore leaves the text as it is.
     retiredInstructionsRemoved: true,
     webSearch: s.webSearch,
@@ -265,8 +259,6 @@ export function mergeSettings(current: Settings, p: BackupPayload, mode: ApplyMo
     take('customInstructions', s.customInstructions);
     take('maxSteps', s.maxSteps === undefined ? undefined : clampMaxSteps(s.maxSteps));
     take('keepLastScreenshots', s.keepLastScreenshots === undefined ? undefined : clampKeepLastScreenshots(s.keepLastScreenshots));
-    take('remoteWatcherUrl', s.remoteWatcherUrl);
-    take('remoteWatcherAutoSync', s.remoteWatcherAutoSync);
     take('webSearch', s.webSearch);
     take('blockAds', s.blockAds);
     take('hideCookieBanners', s.hideCookieBanners);

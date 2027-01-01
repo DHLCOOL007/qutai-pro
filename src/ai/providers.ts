@@ -13,6 +13,7 @@ import { aiConsent } from './consent';
 import { ConsentNeededError } from './consentLogic';
 import { pruneScreenshots } from './pruneImages';
 import { withKeyRotation } from './keyRotation';
+import { AttemptBudget } from './attemptBudget';
 import type { Provider, ProviderId } from './types';
 
 /**
@@ -35,8 +36,10 @@ function recorded(provider: Provider): Provider {
     try {
       // Multi-key auto-rotation: several comma/newline-separated keys rotate on 429/503/500
       // (ai/keyRotation.ts); a single key backs off on 429. The loop never stops for a rate limit.
-      reply = await withKeyRotation({ provider: provider.id, keyField: req.apiKey, signal: req.signal }, (apiKey) =>
-        provider.call({ ...req, apiKey }),
+      reply = await withKeyRotation(
+        { provider: provider.id, keyField: req.apiKey, signal: req.signal, budget: req.attemptBudget ?? new AttemptBudget(25) },
+        (apiKey) =>
+          provider.call({ ...req, apiKey }),
       );
     } catch (e) {
       // Qutai Credits: a request that failed part-way may still have been charged.

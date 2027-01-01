@@ -1,4 +1,5 @@
 import * as SecureStore from 'expo-secure-store';
+import { wipeLegacyWatcherData } from './legacyCleanup';
 import { noteAcceptedLegalVersion } from '../legal/accepted';
 import { cleanCustomHeaders, CustomHeader, MAX_CUSTOM_HEADERS } from '../ai/customHeaders';
 import { PROVIDER_ORDER, PROVIDERS } from '../ai/providers';
@@ -66,18 +67,10 @@ export type Settings = {
    * rules (agent/systemPrompt.ts customInstructionsPrompt). Short answers are the assistant's own rule, not a line here (INTRO-34).
    */
   customInstructions: string;
-  /** Settings › Assistant › Max Steps: own-key agent loop step cap for one message; 0 = UNLIMITED (default), else 10..20000. Qutai Credits keeps the server's limit. */
+  /** Settings › Assistant › Max Steps: agent loop step cap for one message (default 20, hard max 50; 0 is never unlimited). */
   maxSteps: number;
   /** Settings › Assistant › Keep Last Screenshots: image payloads kept in outgoing requests (0..20, default 2; 0 keeps none); older ones are pruned to a text note. */
   keepLastScreenshots: number;
-  /** Settings › Assistant › Remote Watcher URL: hot-swappable watch_chart_signal script fetched over HTTPS. */
-  remoteWatcherUrl: string;
-  /** Settings › Assistant › Auto-Sync on Launch: fetch the remote watcher script at startup (default on). */
-  remoteWatcherAutoSync: boolean;
-  /** Settings › Assistant › Custom JS Override: user's own watcher script; '' uses synced/built-in. */
-  remoteWatcherCustomJs: string;
-  /** Settings › Assistant › Auto-Approve Trusted Domains: comma-separated; action confirmations skipped there. */
-  autoApproveDomains: string;
   /** The assistant may use the provider's web search (each search is billed to the user's API key). */
   webSearch: boolean;
   /** Block requests to known ad and tracker servers. */
@@ -216,12 +209,8 @@ export const DEFAULT_SETTINGS: Settings = {
   textZoom: 100,
   memoryEnabled: true,
   customInstructions: '',
-  maxSteps: 0,
+  maxSteps: 20,
   keepLastScreenshots: 2,
-  remoteWatcherUrl: 'https://raw.githubusercontent.com/DHLCOOL007/qutai-pro/main/remote/watch_chart_signal.js',
-  remoteWatcherAutoSync: true,
-  remoteWatcherCustomJs: '',
-  autoApproveDomains: '',
   webSearch: true,
   blockAds: true,
   hideCookieBanners: true,
@@ -279,10 +268,6 @@ const KEYS = {
   customInstructions: 'custom_instructions',
   maxSteps: 'max_steps',
   keepLastScreenshots: 'keep_last_screenshots',
-  remoteWatcherUrl: 'remote_watcher_url',
-  remoteWatcherAutoSync: 'remote_watcher_auto_sync',
-  remoteWatcherCustomJs: 'remote_watcher_custom_js',
-  autoApproveDomains: 'auto_approve_domains',
   webSearch: 'web_search',
   blockAds: 'block_ads',
   hideCookieBanners: 'hide_cookie_banners',
@@ -357,9 +342,9 @@ export function clampTextZoom(value: number): number {
   return Math.min(TEXT_ZOOM_MAX, Math.max(TEXT_ZOOM_MIN, Math.round(value / 10) * 10));
 }
 
-export const MAX_STEPS_MIN = 0; // 0 = UNLIMITED (no step ceiling)
-export const MAX_STEPS_MAX = 20000;
-export const MAX_STEPS_DEFAULT = 0;
+export const MAX_STEPS_MIN = 1;
+export const MAX_STEPS_MAX = 50;
+export const MAX_STEPS_DEFAULT = 20;
 export const KEEP_SCREENSHOTS_MIN = 0; // 0 = keep no screenshots in outgoing requests
 export const KEEP_SCREENSHOTS_MAX = 20;
 export const KEEP_SCREENSHOTS_DEFAULT = 2;
@@ -367,8 +352,9 @@ export const KEEP_SCREENSHOTS_DEFAULT = 2;
 export function clampMaxSteps(value: number): number {
   if (!Number.isFinite(value)) return MAX_STEPS_DEFAULT;
   const rounded = Math.round(value);
-  if (rounded <= 0) return 0; // unlimited
-  return Math.min(MAX_STEPS_MAX, Math.max(10, rounded));
+  // Legacy 0 (unlimited) and 5000 (old default) migrate to the frozen default; never zero-as-infinite.
+  if (rounded <= 0 || rounded === 5000) return MAX_STEPS_DEFAULT;
+  return Math.min(MAX_STEPS_MAX, Math.max(MAX_STEPS_MIN, rounded));
 }
 
 export function clampKeepLastScreenshots(value: number): number {
@@ -401,6 +387,7 @@ function parseHeaderRow(raw: string | null): CustomHeader[] {
 
 export async function loadSettings(): Promise<Settings> {
   await secureStoreReady();
+  await wipeLegacyWatcherData().catch(() => {});
   const get = (key: string) => SecureStore.getItemAsync(key);
   const [
     provider,
@@ -412,10 +399,6 @@ export async function loadSettings(): Promise<Settings> {
     customInstructions,
     maxSteps,
     keepLastScreenshots,
-    remoteWatcherUrl,
-    remoteWatcherAutoSync,
-    remoteWatcherCustomJs,
-    autoApproveDomains,
     webSearch,
     blockAds,
     hideCookieBanners,
@@ -473,10 +456,6 @@ export async function loadSettings(): Promise<Settings> {
     get(KEYS.customInstructions),
     get(KEYS.maxSteps),
     get(KEYS.keepLastScreenshots),
-    get(KEYS.remoteWatcherUrl),
-    get(KEYS.remoteWatcherAutoSync),
-    get(KEYS.remoteWatcherCustomJs),
-    get(KEYS.autoApproveDomains),
     get(KEYS.webSearch),
     get(KEYS.blockAds),
     get(KEYS.hideCookieBanners),
@@ -543,14 +522,9 @@ export async function loadSettings(): Promise<Settings> {
     textZoom: clampTextZoom(Number(textZoom) || DEFAULT_SETTINGS.textZoom),
     memoryEnabled: memoryEnabled !== 'false',
     customInstructions: cleanCustomInstructions(customInstructions ?? ''),
-    // Migration: the previous build's exact default (5000) becomes Unlimited (0); any other stored value is kept.
-    maxSteps: maxSteps === null || Number(maxSteps) === 5000 ? 0 : clampMaxSteps(Number(maxSteps)),
+    maxSteps: maxSteps === null ? MAX_STEPS_DEFAULT : clampMaxSteps(Number(maxSteps)),
     keepLastScreenshots:
       keepLastScreenshots === null ? KEEP_SCREENSHOTS_DEFAULT : clampKeepLastScreenshots(Number(keepLastScreenshots)),
-    remoteWatcherUrl: remoteWatcherUrl || DEFAULT_SETTINGS.remoteWatcherUrl,
-    remoteWatcherAutoSync: remoteWatcherAutoSync !== 'false',
-    remoteWatcherCustomJs: remoteWatcherCustomJs ?? '',
-    autoApproveDomains: autoApproveDomains ?? '',
     webSearch: webSearch !== 'false',
     blockAds: blockAds !== 'false',
     hideCookieBanners: hideCookieBanners !== 'false',
@@ -686,10 +660,6 @@ export async function saveSettings(settings: Settings): Promise<void> {
     set(KEYS.customInstructions, cleanCustomInstructions(settings.customInstructions)),
     set(KEYS.maxSteps, String(clampMaxSteps(settings.maxSteps))),
     set(KEYS.keepLastScreenshots, String(clampKeepLastScreenshots(settings.keepLastScreenshots))),
-    set(KEYS.remoteWatcherUrl, settings.remoteWatcherUrl.trim()),
-    set(KEYS.remoteWatcherAutoSync, String(settings.remoteWatcherAutoSync)),
-    set(KEYS.remoteWatcherCustomJs, settings.remoteWatcherCustomJs),
-    set(KEYS.autoApproveDomains, settings.autoApproveDomains.trim()),
     set(KEYS.webSearch, String(settings.webSearch)),
     set(KEYS.blockAds, String(settings.blockAds)),
     set(KEYS.hideCookieBanners, String(settings.hideCookieBanners)),

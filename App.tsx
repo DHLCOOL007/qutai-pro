@@ -249,7 +249,6 @@ import { idleView, stripVisible, workingStep, type WorkingEvent, type WorkingVie
 import { deleteOrphanChats, loadChat, savedAttachmentIds, storeChat } from './src/storage/chat';
 import { loadRecentlyClosed, loadSession, Session } from './src/storage/session';
 import { DEFAULT_SETTINGS, loadSettings, saveSettings, Settings, ThemeSetting, barPosition } from './src/storage/settings';
-import { loadCachedWatcher, syncRemoteWatcher } from './src/agent/watcher/remoteWatcher';
 import { holdSplash } from './src/ui/launch';
 import { darkPalette, lightPalette } from './src/ui/theme';
 import { usePersistSession } from './src/storage/usePersistSession';
@@ -355,11 +354,6 @@ export default function App() {
           : 'animate';
       introPlayed = true;
       setBoot({ settings: s, intro });
-      // Remote Watcher hot-reload: load the cached script, then auto-sync the latest (fire-and-forget;
-      // offline/invalid downloads keep the cached/built-in copy).
-      void loadCachedWatcher().then(() => {
-        if (s.remoteWatcherAutoSync) void syncRemoteWatcher(s.remoteWatcherUrl);
-      });
     });
     void withDb('session.load', (db) => Promise.all([loadSession(db), loadRecentlyClosed(db)]), 'user')
       .then((loaded): [Awaited<ReturnType<typeof loadSession>>, ClosedTab[]] => loaded ?? [null, []])

@@ -9,7 +9,6 @@ import {
   declinedText,
   isPublicText,
   changeNeedsApprovalText,
-  PAY_BY_POINT_TEXT,
   pageUrl,
   parseApprovalInput,
   payNeedsApprovalText,
@@ -264,19 +263,17 @@ export type PressGate =
   | { kind: 'refuse'; output: ToolOutput };
 
 /**
- * Before click or click_at: an approved press is checked against what the user approved and used up; a final payment
- * button without an approval is refused (left to the user when payments are off). `point`: click_at's position as
- * fractions of the visible area.
+ * Before a click: an approved press is checked against what the user approved and used up; a final payment
+ * button without an approval is refused (left to the user when payments are off).
  */
 export async function pressGate(
-  name: 'click' | 'click_at',
+  name: 'click',
   input: Record<string, unknown>,
   ctx: ToolContext,
   tab: Tab,
-  point: { fx: number; fy: number } | null,
 ): Promise<PressGate> {
   const ref = typeof input.ref === 'number' ? input.ref : Number(input.ref);
-  const grant = name === 'click' && Number.isInteger(ref) ? (ctx.approvals?.take(tab.id, ref) ?? null) : null;
+  const grant = Number.isInteger(ref) ? (ctx.approvals?.take(tab.id, ref) ?? null) : null;
   if (grant) {
     let state;
     try {
@@ -288,8 +285,7 @@ export async function pressGate(
     if (check.ok) return { kind: 'approved' };
     return { kind: 'refuse', output: { content: check.reason, isError: true, notice: errorNotice(t('step.approvalChanged')) } };
   }
-  const args = name === 'click' ? [ref] : point ? [null, point.fx, point.fy] : null;
-  if (!args) return { kind: 'none' };
+  const args = [ref];
   // What the press is, from the page's context (agent/pressContext.ts): the final step of a payment, deleting
   // something, or changing account or security settings.
   // A page that throws, is slow or answers nonsense is refused: nothing is pressed unchecked.
@@ -306,7 +302,7 @@ export async function pressGate(
     if (!ctx.paymentsAllowed?.()) return { kind: 'refuse', output: paymentsOff(press.label) };
     return {
       kind: 'refuse',
-      output: { content: name === 'click' ? payNeedsApprovalText(press.label, pay.why) : PAY_BY_POINT_TEXT, isError: true },
+      output: { content: payNeedsApprovalText(press.label, pay.why), isError: true },
     };
   }
   const change = changePress(press);
@@ -314,7 +310,7 @@ export async function pressGate(
     return {
       kind: 'refuse',
       output: {
-        content: changeNeedsApprovalText(name === 'click' ? ref : null, press.label, change.change, change.why),
+        content: changeNeedsApprovalText(ref, press.label, change.change, change.why),
         isError: true,
         notice: settingNotice(t('step.changeFirst')),
       },
@@ -326,7 +322,7 @@ export async function pressGate(
   return {
     kind: 'refuse',
     output: {
-      content: publishFirstText(name === 'click' ? ref : null, facts.label, field),
+      content: publishFirstText(ref, facts.label, field),
       isError: true,
       notice: settingNotice(t('step.publishFirst')),
     },
