@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-15  # pinned (Phase 1): Expo SDK 58 / RN 0.88 need Xcode 16+; macos-15 image carries it, macos-latest floats
+    runs-on: macos-26  # pinned (Phase 1): Expo SDK 58 / RN 0.88 ExpoModulesJSI needs Swift tools 6.2 = Xcode 26; macos-15 defaults to Xcode 16.4 and fails package resolution; macos-latest floats
     timeout-minutes: 120
     env:
       EXPO_PUBLIC_PRO_MODE: "off"
@@ -35,7 +35,9 @@ jobs:
         run: npm ci
 
       - name: Log Xcode version
-        run: xcodebuild -version && xcode-select -p
+        run: |
+          xcodebuild -version && xcode-select -p
+          xcodebuild -version | grep -qE '^Xcode (2[6-9]|[3-9][0-9])' || { echo "ERROR: Xcode 26+ required (Swift tools 6.2)"; exit 1; }
 
       - name: Typecheck
         run: npx tsc --noEmit
