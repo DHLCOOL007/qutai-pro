@@ -390,6 +390,7 @@ async function runTask(host: TaskHost, task: Task, start: Started) {
       ...taskToolContext(host, { chat, signal, incognito }),
       provider,
       apiKey: target.apiKey,
+      keyCount: target.keyCount,
       model: target.model,
       endpoint: target.endpoint,
       extraHeaders: target.extraHeaders,

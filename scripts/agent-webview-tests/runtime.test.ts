@@ -171,19 +171,25 @@ test('extraction: table, list and article with row hash; re-extract verifies', (
   assert.ok(article.rows.some((row) => row[0].includes('First paragraph')));
 });
 
-test('mutation notices: relevant changes notify, clock text churn does not', async () => {
+test('mutation notices: relevant changes notify, clock text churn does not', () => {
+  // Deterministic: the harness injects a manual clock, so the runtime's
+  // 300 ms notice debounce fires only when runPendingTimers() is called.
+  // (Sleeping 350 ms of wall-clock time flaked under load.)
   const harness = loadRuntime('controls.html');
   observe(harness);
   const observer = FakeMutationObserver.instances[0];
   assert.ok(observer, 'runtime installed a mutation observer');
-  // Text-only churn (a clock): no notice.
+  // Text-only churn (a clock): no notice is even scheduled.
   observer.trigger([{ type: 'childList', addedNodes: [{ nodeType: 3 }], removedNodes: [] }]);
-  await new Promise((r) => setTimeout(r, 350));
+  assert.equal(harness.pendingTimerCount(), 0);
+  harness.runPendingTimers();
   assert.equal(harness.bridgeMessages.length, 0);
-  // A new interactive node: notice with stamped identity.
+  // A new interactive node: one debounced notice, stamped identity.
   const button = harness.document.querySelectorAll('button')[0];
   observer.trigger([{ type: 'childList', addedNodes: [button], removedNodes: [] }]);
-  await new Promise((r) => setTimeout(r, 350));
+  assert.equal(harness.pendingTimerCount(), 1);
+  assert.equal(harness.bridgeMessages.length, 0, 'notice is debounced, not immediate');
+  harness.runPendingTimers();
   assert.equal(harness.bridgeMessages.length, 1);
   const message = harness.bridgeMessages[0] as Record<string, unknown>;
   assert.equal(message.kind, 'mutationNotice');

@@ -96,6 +96,14 @@ export type ModelReply = {
 };
 
 export type ModelRequest = {
+  /**
+   * Native vault (AI-39): how many keys the Keychain holds for this provider,
+   * which one this attempt uses, and the slot they are in. When the vault is
+   * available `apiKey` is '' and rotation/dispatch work by index only.
+   */
+  keyCount?: number;
+  keyIndex?: number;
+  credentialSlot?: string;
   apiKey: string;
   model: string;
   system: string;

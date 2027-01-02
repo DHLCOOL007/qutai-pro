@@ -1,4 +1,4 @@
-import { directWire, type Wire } from './wire';
+import { directWire, nativeRouteFor, type Wire } from './wire';
 import { openaiUsage } from './usage';
 import { canReplay, type Citation, type ModelReply, type ModelRequest, type Provider, type StopReason, type ToolCall, type Turn } from './types';
 
@@ -92,10 +92,12 @@ export async function callOpenAI(req: ModelRequest, wire: Wire): Promise<ModelRe
     store: false,
     max_output_tokens: 32000,
   };
-  const headers = { authorization: `Bearer ${req.apiKey}` };
+  // Native vault (AI-39): no Authorization header is built in JS; Swift injects it.
+  const headers: Record<string, string> = req.apiKey ? { authorization: `Bearer ${req.apiKey}` } : {};
+  const route = wire.replayAs === 'openai' ? nativeRouteFor('openai', req) : undefined;
   const res = req.onText
-    ? await streamResponse(wire, headers, body, req.signal, req.onText)
-    : await wire.json<Response>(RESPONSES_URL, headers, body, req.signal);
+    ? await streamResponse(wire, headers, body, req.signal, req.onText, route)
+    : await wire.json<Response>(RESPONSES_URL, headers, body, req.signal, route);
   return toReply(res);
 }
 
@@ -106,6 +108,7 @@ async function streamResponse(
   body: Record<string, unknown>,
   signal: AbortSignal,
   onText: (delta: string) => void,
+  route?: Parameters<Wire['sse']>[5],
 ): Promise<Response> {
   let final: Response | null = null;
   let lastItem = -1;
@@ -124,7 +127,7 @@ async function streamResponse(
     } else if (e.type === 'error') {
       throw new Error(typeof e.message === 'string' ? e.message : 'Stream error');
     }
-  });
+  }, route);
   if (!final) throw new Error('The response ended unexpectedly');
   return final;
 }

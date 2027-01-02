@@ -4,6 +4,7 @@
 // fallback guards. Swift is asserted structurally (no Xcode here); the TS
 // mirrors carry the executable state machines.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -110,10 +111,60 @@ test('auto-reject on background/navigation/cancel; stop revokes and blocks work'
   assert.equal(control.mayStartWork().ok, false);
 });
 
-test('payload hash is stable and edit-sensitive', () => {
+test('payload hash is SHA-256 over UTF-8: known vectors, stable, edit-sensitive', () => {
+  // FIPS 180-4 known vectors, with the version prefix the ledger persists.
+  assert.equal(
+    payloadHash(''),
+    'sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+  );
+  assert.equal(
+    payloadHash('abc'),
+    'sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+  );
+  assert.equal(
+    payloadHash('abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq'),
+    'sha256:248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1',
+  );
+  assert.match(payloadHash('hello'), /^sha256:[0-9a-f]{64}$/);
   assert.equal(payloadHash('hello'), payloadHash('hello'));
   assert.notEqual(payloadHash('hello'), payloadHash('hellp'));
-  assert.match(payloadHash(''), /^[0-9a-f]{16}$/);
+  // Oracle cross-check (node:crypto, UTF-8): padding boundaries, multi-block,
+  // non-ASCII and lone surrogates must hash byte-identically to Swift's
+  // CryptoKit over Data(preview.utf8).
+  for (const s of [
+    'a'.repeat(55), 'a'.repeat(56), 'a'.repeat(64), 'a'.repeat(119),
+    'a'.repeat(1000), 'नमस्ते दुनिया', 'emoji 😀🔐', 'café — naïve',
+    '\ud800 lone', 'lone \udfff', 'mixed Aé😀z'.repeat(50),
+  ]) {
+    assert.equal(
+      payloadHash(s),
+      `sha256:${createHash('sha256').update(s, 'utf8').digest('hex')}`,
+      JSON.stringify(s.slice(0, 24)),
+    );
+  }
+});
+
+test('one-byte payload drift voids the approval binding', () => {
+  const store = new ApprovalStore();
+  const d = descriptor({
+    effect: 'message', label: 'Send', recipient: 'sam@example.com', payloadPreview: 'hello',
+  });
+  const record = store.issue(bindingFor(d), 1_000);
+  // Single byte changed, same length: hash must differ and consume must fail.
+  const drifted = descriptor({ ...d, payloadPreview: 'hellp' });
+  assert.notEqual(bindingFor(drifted).payloadHash, bindingFor(d).payloadHash);
+  assert.deepEqual(
+    store.consume(record.approvalId, bindingFor(drifted), 2_000),
+    { ok: false, reason: 'modified' },
+  );
+  // A legacy bare 16-hex hash (pre-V1.0.1 ledger row) can never match a
+  // fresh binding, so it can never authorise dispatch.
+  const legacy = { ...bindingFor(d), payloadHash: '0123456789abcdef' };
+  const second = store.issue(legacy, 1_000);
+  assert.deepEqual(
+    store.consume(second.approvalId, bindingFor(d), 2_000),
+    { ok: false, reason: 'modified' },
+  );
 });
 
 test('policy hook without native kernel fails closed; with kernel defers to Swift', async () => {
@@ -407,6 +458,16 @@ test('Swift kernel/ledger/privacy/transport structure and shared vocabulary', ()
   }
   assert.ok(kernel.includes('UIAlertController'), 'native HITL sheet');
   assert.ok(kernel.includes('AgentTimelineHUD'), 'native HUD');
+  // Approval binding hash: CryptoKit SHA-256 over UTF-8, version-prefixed,
+  // mirrored by payloadHash in policy.ts. No legacy 64-bit hash remains in
+  // the policy kernel or the ledger (filterLists.ts is unrelated).
+  assert.ok(kernel.includes('import CryptoKit'), 'CryptoKit imported');
+  assert.ok(kernel.includes('CryptoKit.SHA256.hash'), 'SHA-256 approval binding');
+  assert.ok(kernel.includes('Data(payloadPreview.utf8)'), 'UTF-8 bytes, matching TS');
+  assert.ok(kernel.includes('"sha256:"'), 'hash version prefix persisted in ledger');
+  assert.ok(!/fnv/i.test(kernel), 'no legacy hash in policy kernel');
+  assert.ok(!/fnv/i.test(ledger), 'no legacy hash in ledger');
+  assert.ok(!/fnv/i.test(read('src/agent/agentRuntime/policy.ts')), 'no legacy hash in TS policy');
   assert.ok(!kernel.includes('evaluateJavaScript'));
   assert.ok(ledger.includes('PRAGMA journal_mode=WAL'));
   assert.ok(ledger.includes('sqlite3_open'));

@@ -3085,4 +3085,6 @@ export const fr: Record<keyof typeof en, string> = {
   'qa.coreNote': "Les scénarios DOM tournent dans la vue web dédiée sur fixtures incluses ; les scénarios logiques utilisent le même code de politique, registre, confidentialité et transport que l'app.",
   'qa.shareCsv': "Partager le CSV",
   'qa.workflowPreview': "Aperçu du flux (données uniquement)",
+  'qa.runAll': "Lancer toutes les vérifications automatisées",
+  'qa.copySummary': "Copier le résumé",
 };

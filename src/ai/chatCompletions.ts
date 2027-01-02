@@ -10,6 +10,7 @@ import {
   toChatReply,
 } from './chatWire';
 import { canReplay, type ModelReply, type ModelRequest, type ProviderId, type Turn } from './types';
+import { nativeRouteFor } from './wire';
 
 /** How one Chat Completions provider is reached; the messages, stream and reply are the same for all (chatWire.ts). */
 export type ChatProviderConfig = {
@@ -62,12 +63,20 @@ export function createChatCompletionsCall(config: ChatProviderConfig) {
       streamUsage,
     });
     const onText = req.onText;
-    if (!stream || !onText) return fromChatResponse(await postJson<unknown>(url, headers, body, req.signal));
+    const route = nativeRouteFor(config.id, req);
+    if (!stream || !onText) return fromChatResponse(await postJson<unknown>(url, headers, body, req.signal, route));
     const acc = createChatAccumulator();
-    await postSse(url, headers, body, req.signal, ({ data }) => {
-      const text = acc.push(data);
-      if (text) onText(text);
-    });
+    await postSse(
+      url,
+      headers,
+      body,
+      req.signal,
+      ({ data }) => {
+        const text = acc.push(data);
+        if (text) onText(text);
+      },
+      route,
+    );
     return acc.finish();
   }
 

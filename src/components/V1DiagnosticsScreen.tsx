@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Platform, Pressable, Switch, Text, View } from 'react-native';
+import { AccessibilityInfo, Platform, Pressable, Switch, Text, View } from 'react-native';
+import * as Clipboard from 'expo-clipboard';
 import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import { t } from '../i18n';
+import { Button } from '../ui/Button';
 import { makeStyles } from '../ui/theme';
 import { appVersion } from '../device/appVersion';
 import { AgentWebViewHost } from '../agent/AgentWebViewHost';
@@ -31,6 +33,8 @@ export function V1DiagnosticsScreen() {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [flagship, setFlagship] = useState<{ status: string; csv: string | null; rows: number | null; aiCalls: 0; detail: string } | null>(null);
+  const [allSummary, setAllSummary] = useState<string | null>(null);
+  const [summaryCopied, setSummaryCopied] = useState(false);
   const [billingPaid, setBillingPaid] = useState(false);
   const [visualReviewed, setVisualReviewed] = useState(false);
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -62,37 +66,86 @@ export function V1DiagnosticsScreen() {
     return sessionRef.current;
   }, []);
 
+  const runCoreInternal = useCallback(async (): Promise<CoreResult[]> => {
+    setResults([]);
+    const session = isAgentWebViewAvailable() ? await ensureSession() : null;
+    const collected: CoreResult[] = [];
+    for (const scenario of CORE25_SCENARIOS) {
+      const result = await runCoreScenario(scenario, session?.driver ?? null);
+      collected.push(result);
+      setResults([...collected]);
+    }
+    return collected;
+  }, [ensureSession]);
+
+  const runFlagshipInternal = useCallback(async () => {
+    const session = await ensureSession();
+    const demo = await runFlagshipDemo(session.driver);
+    setFlagship(demo);
+    return demo;
+  }, [ensureSession]);
+
   const runCore = useCallback(async () => {
     setBusy(t('qa.running'));
     setError(null);
-    setResults([]);
     try {
-      const session = isAgentWebViewAvailable() ? await ensureSession() : null;
-      const collected: CoreResult[] = [];
-      for (const scenario of CORE25_SCENARIOS) {
-        const result = await runCoreScenario(scenario, session?.driver ?? null);
-        collected.push(result);
-        setResults([...collected]);
-      }
+      await runCoreInternal();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(null);
     }
-  }, [ensureSession]);
+  }, [runCoreInternal]);
 
   const runFlagship = useCallback(async () => {
     setBusy(t('qa.running'));
     setError(null);
     try {
-      const session = await ensureSession();
-      setFlagship(await runFlagshipDemo(session.driver));
+      await runFlagshipInternal();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(null);
     }
-  }, [ensureSession]);
+  }, [runFlagshipInternal]);
+
+  /** Core 25 then the flagship demo, back-to-back in the same session,
+   * ending in one compact copyable PASS/FAIL summary. Overall PASS
+   * needs every scenario passed (no FAIL, no SKIP) and the flagship
+   * completed; anything else is FAIL with the counts shown. */
+  const runAll = useCallback(async () => {
+    setBusy(t('qa.running'));
+    setError(null);
+    setAllSummary(null);
+    setSummaryCopied(false);
+    try {
+      const collected = await runCoreInternal();
+      const demo = await runFlagshipInternal();
+      const pass = collected.filter((r) => r.status === 'PASS').length;
+      const fail = collected.filter((r) => r.status === 'FAIL');
+      const skip = collected.filter((r) => r.status === 'SKIP').length;
+      const flagshipOk = demo.status === 'completed';
+      const overall = fail.length === 0 && skip === 0 && flagshipOk ? t('qa.pass') : t('qa.fail');
+      setAllSummary([
+        `${overall} — ${t('qa.runAll')}`,
+        `Core 25: ${pass}/${collected.length} ${t('qa.pass')} · ${fail.length} ${t('qa.fail')} · ${skip} ${t('qa.skip')}`,
+        `${t('qa.flagship')}: ${flagshipOk ? t('qa.pass') : t('qa.fail')} (${demo.status}, ${demo.rows ?? 0} rows, ${demo.aiCalls} AI calls)`,
+        ...(fail.length > 0 ? [`${t('qa.fail')}: ${fail.map((r) => r.id).join(', ')}`] : []),
+        `${device.model} · ${device.os} · ${device.appVersion}`,
+      ].join('\n'));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  }, [runCoreInternal, runFlagshipInternal, device]);
+
+  const copySummary = useCallback(async () => {
+    if (!allSummary) return;
+    await Clipboard.setStringAsync(allSummary);
+    setSummaryCopied(true);
+    AccessibilityInfo.announceForAccessibility(t('common.copied'));
+  }, [allSummary]);
 
   const runBench = useCallback(async () => {
     setBusy(t('qa.running'));
@@ -155,6 +208,25 @@ export function V1DiagnosticsScreen() {
       {!isAgentWebViewAvailable() && <Text style={styles.error}>{t('qa.unavailable')}</Text>}
       {error && <Text style={styles.error}>{error}</Text>}
       {busy && <Text style={styles.note}>{busy}</Text>}
+
+      <Button
+        label={t('qa.runAll')}
+        size="large"
+        disabled={!!busy}
+        busy={!!busy}
+        onPress={() => void runAll()}
+        style={styles.runAll}
+      />
+      {allSummary && (
+        <View style={styles.summaryCard} accessibilityLiveRegion="polite">
+          <Text style={styles.summaryText} selectable>{allSummary}</Text>
+          <Button
+            label={summaryCopied ? t('common.copied') : t('qa.copySummary')}
+            variant="secondary"
+            onPress={() => void copySummary()}
+          />
+        </View>
+      )}
 
       <View style={styles.host}>
         {sessionId && <AgentWebViewHost sessionId={sessionId} style={styles.webView} />}
@@ -259,6 +331,17 @@ export function V1DiagnosticsScreen() {
 
 const useStyles = makeStyles((c) => ({
   root: { paddingBottom: 24 },
+  runAll: { marginVertical: 10 },
+  summaryCard: {
+    borderWidth: 1,
+    borderColor: c.border,
+    borderRadius: 10,
+    padding: 12,
+    gap: 10,
+    marginBottom: 10,
+    backgroundColor: c.surface,
+  },
+  summaryText: { color: c.text },
   host: {
     height: 260,
     borderWidth: 1,

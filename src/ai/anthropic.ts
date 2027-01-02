@@ -1,4 +1,4 @@
-import { directWire, type Wire } from './wire';
+import { directWire, nativeRouteFor, type Wire } from './wire';
 import { anthropicUsage, mergeAnthropicStreamUsage } from './usage';
 import { canReplay, type Citation, type ModelReply, type ModelRequest, type Provider, type StopReason, type ToolCall, type Turn } from './types';
 
@@ -122,12 +122,18 @@ export async function callAnthropic(req: ModelRequest, wire: Wire): Promise<Mode
     tools: req.webSearch ? [...req.tools, webSearchTool(req.research)] : req.tools,
     messages: withHistoryBreakpoint(toMessages(req.turns, req.model, wire.replayAs)),
   };
-  const headers = { 'x-api-key': req.apiKey, 'anthropic-version': '2023-06-01' };
+  // Native vault (AI-39): no key in JS, so no credential header is built here;
+  // Swift injects it from the Keychain for req.keyIndex.
+  const headers: Record<string, string> = {
+    ...(req.apiKey ? { 'x-api-key': req.apiKey } : {}),
+    'anthropic-version': '2023-06-01',
+  };
+  const route = wire.replayAs === 'anthropic' ? nativeRouteFor('anthropic', req) : undefined;
   if (!req.onText) {
-    const res = await wire.json<Response>(ANTHROPIC_URL, headers, body, req.signal);
+    const res = await wire.json<Response>(ANTHROPIC_URL, headers, body, req.signal, route);
     return withUsage(toReply(res.content, res.stop_reason), res.usage);
   }
-  const streamed = await streamMessage(wire, headers, body, req.signal, req.onText);
+  const streamed = await streamMessage(wire, headers, body, req.signal, req.onText, route);
   return withUsage(toReply(streamed.content, streamed.stop_reason), streamed.usage);
 }
 
@@ -146,6 +152,7 @@ async function streamMessage(
   body: Record<string, unknown>,
   signal: AbortSignal,
   onText: (delta: string) => void,
+  route?: Parameters<Wire['sse']>[5],
 ): Promise<Response> {
   const content: Block[] = [];
   const json: Record<number, string> = {};
@@ -203,7 +210,7 @@ async function streamMessage(
       case 'error':
         throw new Error(e.error?.message ?? 'Stream error');
     }
-  });
+  }, route);
   // Every complete message ends with message_delta's stop reason. A stream that closes without it was cut on the
   // way: it is an error, not an answer that happens to stop mid-sentence (or a tool call with half its input).
   if (!stopReason) throw new Error('The response ended unexpectedly');

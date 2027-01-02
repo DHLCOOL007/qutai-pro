@@ -3,8 +3,9 @@ import { t } from '../i18n';
 import { wellFormedJson } from '../utils/wellFormed';
 import { classifyFailure, type FailureKind, serverMessage } from './serverError';
 import { createSseDecoder, type SseEvent } from './sse';
-import { readOrStall } from './stall';
+import { readOrStall, STREAM_STALL_MS } from './stall';
 import { isPrivateHost } from './customEndpoint';
+import { nativeRequest, nativeRequestText, nativeRouteAvailable, type NativeRoute } from './nativeTransport';
 
 /**
  * The provider answered with an error status; `code` is its machine-readable error code, when it gave one, and `kind`
@@ -85,6 +86,11 @@ async function toApiError(res: Response): Promise<ApiError> {
   try {
     text = await res.text();
   } catch {}
+  return apiErrorFromText(res.status, text);
+}
+
+/** The same ApiError from a collected body (the native gateway returns status + bytes). */
+export function apiErrorFromText(status: number, text: string): ApiError {
   let err: unknown;
   try {
     err = JSON.parse(text);
@@ -96,16 +102,35 @@ async function toApiError(res: Response): Promise<ApiError> {
   const code = typeof e?.code === 'string' ? e.code : undefined;
   const detail = serverMessage(text, err);
   return new ApiError(
-    `${t('error.api', { status: res.status })}${detail ? `: ${detail}` : ''}`,
-    res.status,
+    `${t('error.api', { status })}${detail ? `: ${detail}` : ''}`,
+    status,
     code,
-    classifyFailure(res.status, text, err),
+    classifyFailure(status, text, err),
   );
 }
 
-/** A GET for JSON (model lists), without retries: the user asked for it and can ask again. */
-export async function getJson<T>(url: string, headers: Record<string, string>, signal?: AbortSignal): Promise<T> {
+/**
+ * A GET for JSON (model lists), without retries: the user asked for it and can ask again.
+ * With a native route (AI-39) the request goes through the Swift gateway and
+ * the key is injected from the Keychain; without one (no native module) the
+ * legacy fetch path sends the headers as built, key included.
+ */
+export async function getJson<T>(
+  url: string,
+  headers: Record<string, string>,
+  signal?: AbortSignal,
+  route?: NativeRoute,
+): Promise<T> {
   assertSecure(url);
+  if (route && nativeRouteAvailable()) {
+    const res = await nativeRequestText(
+      route,
+      { method: 'GET', url, headers: { accept: 'application/json', ...headers } },
+      signal,
+    );
+    if (res.status < 200 || res.status >= 300) throw apiErrorFromText(res.status, res.text);
+    return JSON.parse(res.text) as T;
+  }
   const res = await fetch(url, { headers: { accept: 'application/json', ...headers }, signal });
   if (!res.ok) throw await toApiError(res);
   return (await res.json()) as T;
@@ -116,7 +141,23 @@ export async function postJson<T>(
   headers: Record<string, string>,
   body: unknown,
   signal: AbortSignal,
+  route?: NativeRoute,
 ): Promise<T> {
+  assertSecure(url);
+  if (route && nativeRouteAvailable()) {
+    const res = await nativeRequestText(
+      route,
+      {
+        method: 'POST',
+        url,
+        headers: { 'content-type': 'application/json', ...headers },
+        body: wellFormedJson(body),
+      },
+      signal,
+    );
+    if (res.status < 200 || res.status >= 300) throw apiErrorFromText(res.status, res.text);
+    return JSON.parse(res.text) as T;
+  }
   const res = await postOnce(url, headers, body, signal);
   return (await res.json()) as T;
 }
@@ -132,7 +173,44 @@ export async function postSse(
   body: unknown,
   signal: AbortSignal,
   onEvent: (event: SseEvent) => void,
+  route?: NativeRoute,
 ): Promise<void> {
+  assertSecure(url);
+  if (route && nativeRouteAvailable()) {
+    // Gateway chunk events into the same SSE decoder the fetch path uses.
+    // An error status is collected as text and thrown as an ApiError before
+    // any event reaches the parser, exactly as postOnce does.
+    const decoder = createSseDecoder();
+    const textDecoder = new TextDecoder();
+    let status = 0;
+    let errorText = '';
+    const head = await nativeRequest(
+      route,
+      {
+        method: 'POST',
+        url,
+        headers: { 'content-type': 'application/json', accept: 'text/event-stream', ...headers },
+        body: wellFormedJson(body),
+      },
+      signal,
+      (bytes) => {
+        if (status >= 200 && status < 300) {
+          for (const event of decoder.push(bytes)) onEvent(event);
+        } else {
+          errorText += textDecoder.decode(bytes, { stream: true });
+        }
+      },
+      (h) => {
+        status = h.status;
+      },
+      STREAM_STALL_MS,
+    );
+    if (head.status < 200 || head.status >= 300) {
+      throw apiErrorFromText(head.status, errorText + textDecoder.decode());
+    }
+    decoder.end().forEach(onEvent);
+    return;
+  }
   const res = await postOnce(url, { accept: 'text/event-stream', ...headers }, body, signal);
   if (!res.body) throw new Error('Streaming is not supported here');
   const reader = res.body.getReader();

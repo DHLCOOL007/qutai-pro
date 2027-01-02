@@ -2,7 +2,24 @@ import { useState, useSyncExternalStore } from 'react';
 import { Linking, Pressable, Text, TextInput, View } from 'react-native';
 import { normalizeBaseUrl } from '../ai/customEndpoint';
 import { getProvider, isConfigured, PROVIDER_ORDER } from '../ai/providers';
-import { keyRotationVersion, keyStatus, subscribeKeyRotation } from '../ai/keyRotation';
+import {
+  keyRotationVersion,
+  keyStatus,
+  keyStatusForCount,
+  subscribeKeyRotation,
+} from '../ai/keyRotation';
+import {
+  bindCustomEndpoint,
+  clearVaultKeys,
+  depositCustomHeaders,
+  depositKeys,
+  maskedKeyLabel,
+  subscribeVault,
+  vaultAvailable,
+  vaultCustomHeaderNames,
+  vaultKeyCount,
+  vaultVersion,
+} from '../ai/credentialVault';
 import type { ProviderId } from '../ai/types';
 import { t } from '../i18n';
 import type { Settings } from '../storage/settings';
@@ -50,10 +67,48 @@ export function cleanAiChoice<T extends AiChoice>(value: T): T {
  * that breaks the rules), or null.
  */
 export function aiChoiceProblem(value: AiChoice): string | null {
+  // Native vault: a saved custom key counts for the authorization-header
+  // rule even though the field is empty, and saved header names may keep
+  // their stored values (AI-39).
+  const customKey = value.apiKeys.custom.trim()
+    ? value.apiKeys.custom
+    : vaultAvailable() && vaultKeyCount('custom') > 0
+      ? 'saved'
+      : '';
   return (
     (value.customBaseUrl.trim() ? baseUrlProblem(value.customBaseUrl) : null) ??
-    customHeadersProblem(value.customHeaders, value.apiKeys.custom)
+    customHeadersProblem(value.customHeaders, customKey, vaultAvailable() ? vaultCustomHeaderNames() : [])
   );
+}
+
+/**
+ * Save-time vault deposit (AI-39): typed keys and header values go into the
+ * Keychain, the custom origin is bound natively, and the returned choice is
+ * scrubbed to presence only (empty key fields, header names). Without a
+ * vault, or if a deposit fails, the choice is returned unchanged and the
+ * legacy SecureStore save keeps it.
+ */
+export async function depositAndScrubAiChoice<T extends AiChoice>(value: T): Promise<T> {
+  if (!vaultAvailable()) return value;
+  const clean = cleanAiChoice(value);
+  let ok = true;
+  for (const id of PROVIDER_ORDER) {
+    if (id === 'qutai') continue;
+    const typed = clean.apiKeys[id].trim();
+    if (typed && !(await depositKeys(id, typed))) ok = false;
+  }
+  if (!(await depositCustomHeaders(clean.customHeaders))) ok = false;
+  await bindCustomEndpoint(clean.customBaseUrl);
+  if (!ok) return value;
+  const apiKeys = { ...clean.apiKeys };
+  PROVIDER_ORDER.forEach((id) => {
+    apiKeys[id] = '';
+  });
+  return {
+    ...clean,
+    apiKeys,
+    customHeaders: clean.customHeaders.map((h) => ({ name: h.name, value: '' })),
+  };
 }
 
 /**
@@ -82,7 +137,14 @@ export function AiProviderFields({
   const isCustomModel = !provider.models.some((m) => m.id === model) && !inCatalog;
   const setApiKey = (key: string) => onChange({ ...value, apiKeys: { ...value.apiKeys, [value.provider]: key } });
   useSyncExternalStore(subscribeKeyRotation, keyRotationVersion, keyRotationVersion);
-  const keys = keyStatus(value.provider, value.apiKeys[value.provider]);
+  useSyncExternalStore(subscribeVault, vaultVersion, vaultVersion);
+  const typedField = value.apiKeys[value.provider];
+  const keys = typedField.trim()
+    ? keyStatus(value.provider, typedField)
+    : vaultAvailable()
+      ? keyStatusForCount(value.provider, vaultKeyCount(value.provider))
+      : null;
+  const savedMasked = vaultAvailable() && !typedField.trim() ? maskedKeyLabel(value.provider) : '';
   const setModel = (id: string) => onChange({ ...value, models: { ...value.models, [value.provider]: id } });
   // Followed so the dot on "Qutai Credits" appears as soon as it can be used.
   useCreditsConsent();
@@ -140,7 +202,7 @@ export function AiProviderFields({
             style={styles.input}
             value={value.apiKeys[value.provider]}
             onChangeText={setApiKey}
-            placeholder={provider.keyPlaceholder}
+            placeholder={savedMasked || provider.keyPlaceholder}
             autoCapitalize="none"
             autoCorrect={false}
             secureTextEntry
@@ -151,6 +213,18 @@ export function AiProviderFields({
             <Text style={styles.link} onPress={() => Linking.openURL(provider.keyUrl)}>
               {t('settings.getKey')}
             </Text>
+            {savedMasked ? (
+              <>
+                {' '}
+                <Text
+                  style={styles.link}
+                  onPress={() => void clearVaultKeys(value.provider)}
+                  accessibilityRole="button"
+                >
+                  {t('custom.headerRemoveShort')}
+                </Text>
+              </>
+            ) : null}
           </Text>
 
           <Text style={styles.label}>{t('settings.model')}</Text>

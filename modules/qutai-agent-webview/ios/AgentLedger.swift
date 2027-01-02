@@ -235,6 +235,13 @@ final class AgentLedger {
   }
 
   /// Recovery card: summary + hash only, never the raw payload.
+  /// Hash versioning: payload_hash stores the versioned hash verbatim
+  /// ("sha256:<64 hex>" since V1.0.1, see AgentPolicyDescriptor.payloadHash).
+  /// Rows written before V1.0.1 carry a bare 16-hex legacy hash; the card
+  /// shows it as-is for history. No migration rewrites old rows — the raw
+  /// payload was never stored, so they cannot be rehashed, and nothing
+  /// compares a stored hash against a fresh one (approvals live in memory
+  /// only), so a legacy hash can never authorise anything.
   func recoveryCard(actionId: String) -> [String: Any]? {
     guard openIfNeeded() else { return nil }
     return queue.sync {

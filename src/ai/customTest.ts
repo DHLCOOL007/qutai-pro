@@ -5,6 +5,9 @@ import type { CustomHeader } from './customHeaders';
 import { classifyFailure, type FailureKind, isHtml, serverMessage } from './serverError';
 import { createSseDecoder } from './sse';
 import { wellFormedJson } from '../utils/wellFormed';
+import { nativeVault, vaultAvailable, vaultKeyCount, vaultSlot } from './credentialVault';
+import { parseApiKeys } from './keyRotation';
+import { nativeRequest, type NativeRoute } from './nativeTransport';
 
 const TIMEOUT_MS = 30000;
 /** A 1×1 PNG, for asking whether the server takes images. */
@@ -32,12 +35,40 @@ async function send(
   init: { method: 'GET' | 'POST'; headers: Record<string, string>; body?: unknown },
   signal: AbortSignal,
   readStream?: (bytes: Uint8Array) => void,
+  route?: NativeRoute,
 ): Promise<Answer> {
   const timeout = new AbortController();
   const timer = setTimeout(() => timeout.abort(), TIMEOUT_MS);
   const stop = () => timeout.abort();
   signal.addEventListener('abort', stop);
   try {
+    if (route) {
+      // Native gateway (AI-39): key + extra headers injected from the
+      // pending Keychain slot; nothing credential-shaped is built in JS.
+      const decoder = new TextDecoder();
+      let text = '';
+      const head = await nativeRequest(
+        route,
+        {
+          method: init.method,
+          url,
+          headers: { ...(init.body ? { 'content-type': 'application/json' } : {}) },
+          body: init.body ? wellFormedJson(init.body) : null,
+        },
+        timeout.signal,
+        (bytes) => {
+          if (readStream) readStream(bytes);
+          else text += decoder.decode(bytes, { stream: true });
+        },
+      );
+      if (readStream && head.status >= 200 && head.status < 300) return { status: head.status, text: '' };
+      text += decoder.decode();
+      let json: unknown;
+      try {
+        json = JSON.parse(text);
+      } catch {}
+      return { status: head.status, json, text };
+    }
     const res = await fetch(url, {
       method: init.method,
       headers: { ...(init.body ? { 'content-type': 'application/json' } : {}), ...init.headers },
@@ -82,6 +113,42 @@ function errorText(a: Answer, secrets: string[] = []): string {
   return `${a.status}${message ? `: ${message}` : isHtml(a.text) ? `: ${t('custom.htmlPage')}` : ''}`;
 }
 
+/**
+ * Native-vault preparation for test/models (AI-39): the typed address, key
+ * and headers are bound/deposited in the pending slot so dispatch goes
+ * through the gateway even before anything is saved; cleared afterwards.
+ * With nothing typed, the saved key/headers are mirrored natively.
+ */
+async function preparePendingCustom(
+  baseUrl: string,
+  apiKey: string,
+  extraHeaders: CustomHeader[],
+): Promise<{ route: NativeRoute; hasKey: boolean; cleanup: () => Promise<void> } | null> {
+  if (!vaultAvailable()) return null;
+  const bridge = nativeVault()!;
+  const typed = parseApiKeys(apiKey);
+  await bridge.bindCustomEndpoint('pending', baseUrl);
+  if (typed.length) await bridge.storeKeys(vaultSlot('custom', true), typed);
+  else await bridge.copyKeys(vaultSlot('custom'), vaultSlot('custom', true));
+  await bridge.storeCustomHeaders('pending', extraHeaders);
+  const hasKey = typed.length > 0 || vaultKeyCount('custom') > 0;
+  return {
+    route: {
+      provider: 'custom',
+      slot: vaultSlot('custom', true),
+      keyIndex: hasKey ? 0 : null,
+      includeCustomHeaders: true,
+      customHeadersSlot: 'pending',
+    },
+    hasKey,
+    cleanup: async () => {
+      await bridge.clearKeys(vaultSlot('custom', true)).catch(() => false);
+      await bridge.storeCustomHeaders('pending', []).catch(() => false);
+      await bridge.bindCustomEndpoint('pending', '').catch(() => false);
+    },
+  };
+}
+
 /** Model ids from `GET /models`, when the server implements it (null otherwise). */
 export async function fetchCustomModels(
   baseUrl: string,
@@ -89,7 +156,19 @@ export async function fetchCustomModels(
   extraHeaders: CustomHeader[],
   signal: AbortSignal,
 ): Promise<string[] | { error: string }> {
-  const a = await send(`${baseUrl}/models`, { method: 'GET', headers: customHeaders(apiKey, extraHeaders) }, signal);
+  const pending = await preparePendingCustom(baseUrl, apiKey, extraHeaders);
+  let a: Answer;
+  try {
+    a = await send(
+      `${baseUrl}/models`,
+      { method: 'GET', headers: pending ? {} : customHeaders(apiKey, extraHeaders) },
+      signal,
+      undefined,
+      pending?.route,
+    );
+  } finally {
+    await pending?.cleanup();
+  }
   if (a.status !== 200) return { error: errorText(a, secretsOf(apiKey, extraHeaders)) };
   const data = (a.json as { data?: unknown } | undefined)?.data;
   if (!Array.isArray(data)) return { error: t('custom.noModelList') };
@@ -109,27 +188,29 @@ const PAST_AUTH: FailureKind[] = ['model', 'tools', 'badRequest'];
  * the server lists it or answers with it. A chat request that fails for another reason gets its own line (wrong
  * address, rate limit, server error, refused request), and the key and model lines then say "not checked".
  */
-export async function testCustomEndpoint(
+async function runTestCustomEndpoint(
   baseUrl: string,
   apiKey: string,
   extraHeaders: CustomHeader[],
   model: string,
   signal: AbortSignal,
   onProgress: (checks: Check[]) => void,
+  route?: NativeRoute,
+  hasKey?: boolean,
 ): Promise<Check[]> {
   const checks: Check[] = [];
   const add = (c: Check) => {
     checks.push(c);
     onProgress([...checks]);
   };
-  const headers = customHeaders(apiKey, extraHeaders);
+  const headers = route ? {} : customHeaders(apiKey, extraHeaders);
   const secrets = secretsOf(apiKey, extraHeaders);
   const err = (a: Answer) => errorText(a, secrets);
   const chatUrl = `${baseUrl}/chat/completions`;
-  const noKeyDetail = apiKey.trim() ? undefined : t('custom.noKeyNeeded');
+  const noKeyDetail = apiKey.trim() || hasKey ? undefined : t('custom.noKeyNeeded');
 
   // 1. Reachable, and the model listed (when /models exists and answers with a list).
-  const list = await send(`${baseUrl}/models`, { method: 'GET', headers }, signal);
+  const list = await send(`${baseUrl}/models`, { method: 'GET', headers }, signal, undefined, route);
   if (list.status === 0) {
     add({ key: 'reach', state: 'fail', detail: list.error });
     return checks;
@@ -167,6 +248,8 @@ export async function testCustomEndpoint(
       },
     },
     signal,
+    undefined,
+    route,
   );
 
   // The key and model lines, from what the list and this answer showed.
@@ -244,6 +327,7 @@ export async function testCustomEndpoint(
         streamError = e instanceof Error ? e.message : String(e);
       }
     },
+    route,
   );
   let streamOk = stream.status === 200 && !streamError;
   if (streamOk) {
@@ -286,9 +370,29 @@ export async function testCustomEndpoint(
       },
     },
     signal,
+    undefined,
+    route,
   );
   add(image.status === 200 ? { key: 'images', state: 'ok' } : { key: 'images', state: 'warn', detail: err(image) });
   return checks;
+}
+
+export async function testCustomEndpoint(
+  baseUrl: string,
+  apiKey: string,
+  extraHeaders: CustomHeader[],
+  model: string,
+  signal: AbortSignal,
+  onProgress: (checks: Check[]) => void,
+): Promise<Check[]> {
+  const pending = await preparePendingCustom(baseUrl, apiKey, extraHeaders);
+  try {
+    return await runTestCustomEndpoint(
+      baseUrl, apiKey, extraHeaders, model, signal, onProgress, pending?.route, pending?.hasKey,
+    );
+  } finally {
+    await pending?.cleanup();
+  }
 }
 
 /** The server's answer, where the request went, and what to check (the /v1 hint when the path has no version). */

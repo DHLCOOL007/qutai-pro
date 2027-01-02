@@ -275,6 +275,13 @@ describe('price table', () => {
     assert.equal(findPrice('gemini', 'gemini-3.8-flash', 0, Date.parse('2027-01-01T00:00:00Z'))?.output, 7_500_000);
   });
 
+  it('prices Gemini 3.5 Flash-Lite at $0.30 / $0.03 cached / $2.50 per million', () => {
+    const row = findPrice('gemini', 'gemini-3.5-flash-lite', 0, Date.parse('2027-01-02T00:00:00Z'));
+    assert.equal(row?.input, 300_000);
+    assert.equal(row?.cacheRead, 30_000);
+    assert.equal(row?.output, 2_500_000);
+  });
+
   it('has no price for OpenRouter, the custom endpoint or an unknown model', () => {
     assert.equal(findPrice('openrouter', 'anthropic/claude-sonnet-5-5', 10, NOV_16), null);
     assert.equal(findPrice('custom', 'llama', 10, NOV_16), null);

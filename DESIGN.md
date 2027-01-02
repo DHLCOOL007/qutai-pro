@@ -19,6 +19,8 @@ Last updated: 2027-01-02
 Newest first, one line per change to the design. What happened before 19 Nov 2026 is in
 [docs/design/history.md](docs/design/history.md).
 
+- **2027-01-02:** V1.0.1 hardening: approval payload binding upgraded to SHA-256 over UTF-8 (`sha256:<64 hex>`, CryptoKit Swift / pure-TS mirror; legacy ledger hashes display-only); benchmark Mode B wired to real `gemini-3.5-flash-lite`; Settings → V1 Diagnostics & QA gains 1-tap Run All Automated Checks; Agent Tab HUD safe-area padding; flaky mutation-notice test made deterministic via injected clock.
+- **2027-01-02:** Zero raw API keys in JS on iOS (`AI-39`): legacy assistant (all providers, custom endpoint, Credits relay) dispatches through the Swift protected-transport gateway with Keychain header injection by rotation index; SecureStore→Keychain migration verifies by hash then wipes; backup keys only via explicit opt-in native retrieval.
 - **2027-01-02:** Checkpoint 4 (final V1): declarative data-only workflow runner with flagship table demo, Core 25 owned fixtures, Settings → V1 Diagnostics & QA (on-device runner, lifecycle checklist, 4-mode benchmark, JSON report), startup credential copy into Keychain, rollback doc (`TOOL-41`; owner-authorised).
 - **2027-01-02:** Checkpoint 3: Swift 4-tier policy kernel + native HITL/HUD, SQLite WAL action ledger with UNKNOWN_OUTCOME recovery, 3-mode privacy engine, Keychain protected transport gateway (`TOOL-40`; owner-authorised).
 - **2027-01-02:** Checkpoint 2B: bundled isolated-world runtime + Level A observation, atomic act with structured codes, five-role TS runtime/Task Workspace, Agent Tab handoff, LOCAL_ONLY extraction/export (`TOOL-39`; owner-authorised).

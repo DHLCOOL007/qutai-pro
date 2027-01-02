@@ -44,7 +44,7 @@ export class OrganiseNotAvailable extends Error {
  */
 export async function proposeCategories(
   memories: Memory[],
-  ai: { provider: ProviderId; apiKey: string; model: string; endpoint?: string; extraHeaders?: CustomHeader[] },
+  ai: { provider: ProviderId; apiKey: string; keyCount?: number; model: string; endpoint?: string; extraHeaders?: CustomHeader[] },
   signal: AbortSignal,
   /** Injected in tests; the Memory screen passes the credits request for `qutai`. */
   deps: { provider?: Provider; credits?: OrganiseCall } = {},
@@ -69,6 +69,7 @@ export async function proposeCategories(
   }
   const reply = await (deps.provider ?? getProvider(ai.provider)).call({
     apiKey: ai.apiKey,
+    keyCount: ai.keyCount,
     model: ai.model,
     endpoint: ai.endpoint,
     extraHeaders: ai.extraHeaders,

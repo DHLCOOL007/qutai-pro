@@ -362,6 +362,101 @@ public class QutaiAgentWebViewModule: Module {
     }
     .runOnQueue(.main)
 
+    // AI-39: credential vault + legacy-assistant gateway dispatch. Keys go
+    // into the Keychain one way; presence/hash info comes back; the only
+    // raw-key return is the explicit backup opt-in (vaultKeysForBackup).
+    AsyncFunction("vaultStoreKeys") { (slot: String, keys: [String], promise: Promise) in
+      promise.resolve(["ok": AgentProtectedTransport.shared.storeKeys(slot: slot, keys: keys)])
+    }
+    .runOnQueue(.main)
+
+    AsyncFunction("vaultKeyInfo") { (slot: String, promise: Promise) in
+      promise.resolve(AgentProtectedTransport.shared.keyInfo(slot: slot))
+    }
+    .runOnQueue(.main)
+
+    AsyncFunction("vaultClearKeys") { (slot: String, promise: Promise) in
+      promise.resolve(["ok": AgentProtectedTransport.shared.clearKeys(slot: slot)])
+    }
+    .runOnQueue(.main)
+
+    AsyncFunction("vaultCopyKeys") { (fromSlot: String, toSlot: String, promise: Promise) in
+      promise.resolve(["ok": AgentProtectedTransport.shared.copyKeys(fromSlot: fromSlot, toSlot: toSlot)])
+    }
+    .runOnQueue(.main)
+
+    AsyncFunction("vaultKeysForBackup") { (slot: String, promise: Promise) in
+      promise.resolve(["keys": AgentProtectedTransport.shared.keysForBackup(slot: slot)])
+    }
+    .runOnQueue(.main)
+
+    AsyncFunction("vaultStoreCustomHeaders") { (slot: String, headers: [[String: Any]], promise: Promise) in
+      promise.resolve([
+        "ok": AgentProtectedTransport.shared.storeCustomHeaders(slot: slot, headers: headers)
+      ])
+    }
+    .runOnQueue(.main)
+
+    AsyncFunction("vaultCustomHeaderInfo") { (slot: String, promise: Promise) in
+      promise.resolve(AgentProtectedTransport.shared.customHeaderInfo(slot: slot))
+    }
+    .runOnQueue(.main)
+
+    AsyncFunction("vaultCustomHeadersForBackup") { (promise: Promise) in
+      promise.resolve(["headers": AgentProtectedTransport.shared.customHeadersForBackup()])
+    }
+    .runOnQueue(.main)
+
+    AsyncFunction("vaultBindCustomEndpoint") { (slot: String, baseUrl: String, promise: Promise) in
+      promise.resolve([
+        "ok": AgentProtectedTransport.shared.bindCustomEndpoint(slot: slot, baseUrl: baseUrl)
+      ])
+    }
+    .runOnQueue(.main)
+
+    AsyncFunction("vaultBindCreditsEndpoint") { (baseUrl: String, promise: Promise) in
+      promise.resolve(["ok": AgentProtectedTransport.shared.bindCreditsEndpoint(baseUrl: baseUrl)])
+    }
+    .runOnQueue(.main)
+
+    AsyncFunction("vaultDispatch") { (request: [String: Any], promise: Promise) in
+      guard let requestId = request["requestId"] as? String,
+            let provider = request["provider"] as? String,
+            let slot = request["slot"] as? String,
+            let method = request["method"] as? String,
+            let url = request["url"] as? String else {
+        promise.reject("ERR_INVALID_ARGUMENT", "vaultDispatch needs a full request")
+        return
+      }
+      var headers: [String: String] = [:]
+      if let raw = request["headers"] as? [String: Any] {
+        for (name, value) in raw {
+          if let value = value as? String { headers[name] = value }
+        }
+      }
+      AgentProtectedTransport.shared.dispatchLegacy(
+        requestId: requestId, provider: provider, slot: slot,
+        keyIndex: request["keyIndex"] as? Int,
+        method: method, url: url, headers: headers,
+        body: request["body"] as? String,
+        includeCustomHeaders: request["includeCustomHeaders"] as? Bool ?? false,
+        customHeadersSlot: request["customHeadersSlot"] as? String ?? "saved"
+      ) { result, error in
+        if let result = result {
+          promise.resolve(result)
+        } else {
+          promise.reject("ERR_PROTECTED_TRANSPORT", error ?? "Vault dispatch failed")
+        }
+      }
+    }
+    .runOnQueue(.main)
+
+    AsyncFunction("vaultCancelDispatch") { (requestId: String, promise: Promise) in
+      AgentProtectedTransport.shared.cancelDispatch(requestId: requestId)
+      promise.resolve(["ok": true])
+    }
+    .runOnQueue(.main)
+
     View(QutaiAgentWebViewHostView.self) {
       Prop("sessionId") { (view: QutaiAgentWebViewHostView, sessionId: String?) in
         view.setSessionId(sessionId)

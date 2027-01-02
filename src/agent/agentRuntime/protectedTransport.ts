@@ -32,9 +32,10 @@ import { checkSerializedBody, resolvePrivacyMode, type PrivacyTaskConfig } from 
 export type ProtectedProviderId = 'anthropic' | 'openai' | 'gemini' | 'openrouter';
 
 /**
- * Fixed allowlisted endpoints (mirrored in Swift; Swift is authority).
- * Custom endpoints are not protected-transport eligible in V1: an arbitrary
- * host cannot be allowlisted, so they stay on the legacy path.
+ * Fixed allowlisted endpoints for protected tasks (mirrored in Swift; Swift
+ * is authority). The legacy assistant — custom endpoint included, through
+ * its natively bound origin — dispatches through the same gateway under
+ * AI-39 (src/ai/nativeTransport.ts); protected tasks keep this fixed list.
  */
 export const PROTECTED_ENDPOINTS: Record<ProtectedProviderId, readonly string[]> = {
   anthropic: ['https://api.anthropic.com/v1/messages'],

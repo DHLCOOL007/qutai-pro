@@ -59,10 +59,14 @@ export function keyRotationVersion(): number {
 
 /** { index (1-based), total } for the "Key i/N" badge, or null when fewer than 2 keys. */
 export function keyStatus(provider: string, field: string): { index: number; total: number } | null {
-  const keys = parseApiKeys(field);
-  if (keys.length < 2) return null;
-  const idx = Math.min(activeIndex.get(provider) ?? 0, keys.length - 1);
-  return { index: idx + 1, total: keys.length };
+  return keyStatusForCount(provider, parseApiKeys(field).length);
+}
+
+/** The same badge from a key count alone (native vault: JS never sees the keys, AI-39). */
+export function keyStatusForCount(provider: string, total: number): { index: number; total: number } | null {
+  if (total < 2) return null;
+  const idx = Math.min(activeIndex.get(provider) ?? 0, total - 1);
+  return { index: idx + 1, total };
 }
 
 export function errorStatus(e: unknown): number | null {
@@ -95,7 +99,7 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 
 export type RotationOptions = {
   provider: string;
-  /** Raw key field from settings (may hold several keys). */
+  /** Raw key field from settings (may hold several keys). Legacy/fallback path only (AI-39). */
   keyField: string;
   signal?: AbortSignal;
   /** Shared per-task attempt budget; every attempt claims one. */
@@ -105,21 +109,36 @@ export type RotationOptions = {
   sleepFn?: (ms: number, signal?: AbortSignal) => Promise<void>;
 };
 
+export type IndexRotationOptions = {
+  provider: string;
+  /** How many keys the native vault holds for this provider (JS never sees them, AI-39). */
+  keyCount: number;
+  signal?: AbortSignal;
+  budget?: AttemptBudget;
+  now?: () => number;
+  sleepFn?: (ms: number, signal?: AbortSignal) => Promise<void>;
+};
+
 /**
- * Runs `attempt(key)` with rotation/retry — the single retry layer for provider requests.
- * Each attempt claims from opts.budget (when given) and one request is capped at
- * MAX_ATTEMPTS_PER_REQUEST attempts, so retries can never multiply across layers.
- * Retryable: 429/500/503/529 and network errors (no HTTP status). 0 keys runs with ''.
+ * The rotation core, over key *slots*: each slot is an opaque id used only
+ * for cooldown bookkeeping. The legacy path's ids are key fingerprints; the
+ * native path's are `provider:index`, so no key material is needed to rotate.
+ * Semantics are identical either way: 429/500/503/529 rotate with cooldown,
+ * a single key backs off on 429, every attempt claims the shared budget and
+ * one request is capped at MAX_ATTEMPTS_PER_REQUEST attempts.
  */
-export async function withKeyRotation<T>(opts: RotationOptions, attempt: (key: string) => Promise<T>): Promise<T> {
-  const keys = parseApiKeys(opts.keyField);
+async function withSlotRotation<T>(
+  opts: { provider: string; signal?: AbortSignal; budget?: AttemptBudget; now?: () => number; sleepFn?: RotationOptions['sleepFn'] },
+  slots: string[],
+  attempt: (index: number) => Promise<T>,
+): Promise<T> {
   const now = opts.now ?? Date.now;
   const wait = opts.sleepFn ?? sleep;
   let attempts = 0;
-  const run = async (key: string): Promise<T> => {
+  const run = async (index: number): Promise<T> => {
     attempts++;
     opts.budget?.claim();
-    return attempt(key);
+    return attempt(index);
   };
   const retryable = (e: unknown): boolean => {
     if (e instanceof AttemptBudgetExceededError || opts.signal?.aborted) return false;
@@ -127,13 +146,12 @@ export async function withKeyRotation<T>(opts: RotationOptions, attempt: (key: s
     return status === null || ROTATE_STATUSES.has(status);
   };
 
-  if (keys.length <= 1) {
-    const key = keys[0] ?? '';
+  if (slots.length <= 1) {
     let retries = 0;
     for (;;) {
       try {
-        const result = await run(key);
-        if (keys.length === 1) {
+        const result = await run(0);
+        if (slots.length === 1) {
           activeIndex.set(opts.provider, 0);
           emit();
         }
@@ -150,17 +168,17 @@ export async function withKeyRotation<T>(opts: RotationOptions, attempt: (key: s
     }
   }
 
-  let start = Math.min(activeIndex.get(opts.provider) ?? 0, keys.length - 1);
+  let start = Math.min(activeIndex.get(opts.provider) ?? 0, slots.length - 1);
   let lastError: unknown;
   for (let round = 0; round < 3 && attempts < MAX_ATTEMPTS_PER_REQUEST; round++) {
-    for (let n = 0; n < keys.length && attempts < MAX_ATTEMPTS_PER_REQUEST; n++) {
-      const idx = (start + n) % keys.length;
-      const fp = fingerprint(opts.provider, keys[idx]);
+    for (let n = 0; n < slots.length && attempts < MAX_ATTEMPTS_PER_REQUEST; n++) {
+      const idx = (start + n) % slots.length;
+      const fp = slots[idx];
       if ((cooldownUntil.get(fp) ?? 0) > now()) continue;
       activeIndex.set(opts.provider, idx);
       emit();
       try {
-        return await run(keys[idx]);
+        return await run(idx);
       } catch (e) {
         lastError = e;
         if (!retryable(e)) throw e;
@@ -172,15 +190,42 @@ export async function withKeyRotation<T>(opts: RotationOptions, attempt: (key: s
     if (attempts >= MAX_ATTEMPTS_PER_REQUEST) break;
     // Every key cooling down: wait (capped at 20s) for the earliest, else surface the error
     // rather than sleeping past the frozen wait bound.
-    const earliest = Math.min(...keys.map((k) => cooldownUntil.get(fingerprint(opts.provider, k)) ?? 0));
+    const earliest = Math.min(...slots.map((slot) => cooldownUntil.get(slot) ?? 0));
     const waitMs = earliest - now();
     if (round < 2 && waitMs > 0 && !opts.signal?.aborted) {
       if (waitMs > MAX_RETRY_WAIT_MS) break;
-      start = keys.findIndex((k) => (cooldownUntil.get(fingerprint(opts.provider, k)) ?? 0) === earliest);
+      start = slots.findIndex((slot) => (cooldownUntil.get(slot) ?? 0) === earliest);
       await wait(waitMs, opts.signal);
     }
   }
   throw lastError;
+}
+
+/**
+ * Runs `attempt(key)` with rotation/retry — the single retry layer for provider requests.
+ * Each attempt claims from opts.budget (when given) and one request is capped at
+ * MAX_ATTEMPTS_PER_REQUEST attempts, so retries can never multiply across layers.
+ * Retryable: 429/500/503/529 and network errors (no HTTP status). 0 keys runs with ''.
+ * Legacy/fallback path (no native vault): the key itself is handed to the attempt.
+ */
+export async function withKeyRotation<T>(opts: RotationOptions, attempt: (key: string) => Promise<T>): Promise<T> {
+  const keys = parseApiKeys(opts.keyField);
+  return withSlotRotation(opts, keys.map((key) => fingerprint(opts.provider, key)), (index) =>
+    attempt(keys[index] ?? ''),
+  );
+}
+
+/**
+ * Native-vault rotation (AI-39): `attempt(index)` runs with the index of the
+ * key to use; the key itself is read from the Keychain and injected by Swift.
+ * 0 keys runs once with index -1 (the custom endpoint's optional key).
+ */
+export async function withKeyIndexRotation<T>(
+  opts: IndexRotationOptions,
+  attempt: (index: number) => Promise<T>,
+): Promise<T> {
+  const slots = Array.from({ length: Math.max(0, opts.keyCount) }, (_, i) => `${opts.provider}:native:${i}`);
+  return withSlotRotation(opts, slots, (index) => attempt(slots.length ? index : -1));
 }
 
 /** Test hook: clears cooldown/active state. */

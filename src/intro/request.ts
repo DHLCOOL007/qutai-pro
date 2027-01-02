@@ -15,7 +15,7 @@ export const INTRO_AUDIT = 'memory:introduce';
  * app's `system` (credits/provider.ts). The instructions then go at the start of the user turn, the only part the app
  * controls; the text after them is what the quotes are checked against either way.
  */
-export type IntroTarget = Pick<RequestTarget, 'provider' | 'model' | 'apiKey' | 'endpoint' | 'extraHeaders'>;
+export type IntroTarget = Pick<RequestTarget, 'provider' | 'model' | 'apiKey' | 'keyCount' | 'endpoint' | 'extraHeaders'>;
 
 /**
  * Qutai Credits: the free introduction (`POST /relay/intro`, backend README › Relay › Introduction), where the server
@@ -57,6 +57,7 @@ export async function understand(
   }
   const reply = await provider.call({
     apiKey: target.apiKey,
+    keyCount: target.keyCount,
     model: target.model,
     endpoint: target.endpoint,
     extraHeaders: target.extraHeaders,

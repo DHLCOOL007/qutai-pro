@@ -205,6 +205,7 @@ async function localSamples(driver: CoreDriver, trials: number): Promise<Benchma
 
 async function cloudSample(
   driver: CoreDriver,
+  modeId: string,
   model: string,
   visual: boolean,
   trial: number,
@@ -242,7 +243,7 @@ async function cloudSample(
     store: false,
     stream: true,
   });
-  const requestId = `v1-bench-${visual ? 'd' : 'c'}-${Date.now().toString(36)}-${trial}`;
+  const requestId = `v1-bench-${modeId.toLowerCase()}-${Date.now().toString(36)}-${trial}`;
   const feed = new ProtectedChunkFeed('gemini');
   let done = false;
   const subscription = subscribeProtectedChunks((event) => {
@@ -303,11 +304,11 @@ async function cloudSample(
 }
 
 /**
- * Four modes, honest SKIP states. Cloud modes need a Keychain Gemini
- * credential (startup migration copies it there) and owner-attested
- * paid billing; mode B additionally needs a Flash-Lite model in the
- * catalog, which this build does not list, so it SKIPs with that
- * reason rather than silently substituting another model.
+ * Four modes, honest SKIP states. Cloud modes (B Flash-Lite, C Flash,
+ * D Flash visual) need a Keychain Gemini credential (startup migration
+ * copies it there) and owner-attested paid billing; without either they
+ * SKIP with that reason rather than silently substituting another model
+ * or the legacy JS-key path.
  */
 export async function runBenchmark(
   driver: CoreDriver,
@@ -326,12 +327,7 @@ export async function runBenchmark(
       ? 'Gemini billing not attested paid; unknown/unpaid billing stays local-only'
       : null;
 
-  summaries.push(summariseBenchmark(
-    modeB, [],
-    cloudSkip ?? 'no Flash-Lite model in this build\u2019s catalog; not substituting another model',
-  ));
-
-  for (const mode of [modeC, modeD]) {
+  for (const mode of [modeB, modeC, modeD]) {
     if (cloudSkip) {
       summaries.push(summariseBenchmark(mode, [], cloudSkip));
       continue;
@@ -345,7 +341,7 @@ export async function runBenchmark(
     let failure: string | null = null;
     for (let trial = 0; trial < trials; trial++) {
       try {
-        samples.push(await cloudSample(driver, mode.model!, mode.visual, trial));
+        samples.push(await cloudSample(driver, mode.id, mode.model!, mode.visual, trial));
       } catch (e) {
         failure = e instanceof Error ? e.message : String(e);
         break;

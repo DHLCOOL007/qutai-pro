@@ -3080,4 +3080,6 @@ export const es: Record<keyof typeof en, string> = {
   'qa.coreNote': "Los escenarios DOM corren en la vista web del agente con fixtures incluidas; los de lógica usan el mismo código de políticas, registro, privacidad y transporte que la app.",
   'qa.shareCsv': "Compartir CSV",
   'qa.workflowPreview': "Vista previa del flujo (solo datos)",
+  'qa.runAll': "Ejecutar todas las comprobaciones automatizadas",
+  'qa.copySummary': "Copiar resumen",
 };

@@ -1,6 +1,7 @@
 import { postJson, postSse } from './http';
+import type { NativeRoute } from './nativeTransport';
 import type { SseEvent } from './sse';
-import type { ProviderId } from './types';
+import type { ModelRequest, ProviderId } from './types';
 
 /**
  * How an adapter's request reaches the provider. The adapters build the whole request body and read the answer; the
@@ -12,16 +13,39 @@ import type { ProviderId } from './types';
 export type Wire = {
   /** Raw output is replayed only to the provider id that produced it (its own key, or Qutai Credits). */
   replayAs: ProviderId;
-  json<T>(url: string, headers: Record<string, string>, body: Record<string, unknown>, signal: AbortSignal): Promise<T>;
+  json<T>(
+    url: string,
+    headers: Record<string, string>,
+    body: Record<string, unknown>,
+    signal: AbortSignal,
+    route?: NativeRoute,
+  ): Promise<T>;
   sse(
     url: string,
     headers: Record<string, string>,
     body: Record<string, unknown>,
     signal: AbortSignal,
     onEvent: (event: SseEvent) => void,
+    route?: NativeRoute,
   ): Promise<void>;
 };
 
+/** The native route for a request, when rotation picked a Keychain key by index (AI-39). */
+export function nativeRouteFor(id: ProviderId, req: ModelRequest): NativeRoute | undefined {
+  if (req.keyIndex === undefined && !req.credentialSlot) return undefined;
+  return {
+    provider: id,
+    slot: req.credentialSlot,
+    keyIndex: req.keyIndex !== undefined && req.keyIndex >= 0 ? req.keyIndex : null,
+    includeCustomHeaders: id === 'custom',
+    customHeadersSlot: req.credentialSlot?.startsWith('pending:') ? 'pending' : 'saved',
+  };
+}
+
 export function directWire(id: ProviderId): Wire {
-  return { replayAs: id, json: postJson, sse: postSse };
+  return {
+    replayAs: id,
+    json: (url, headers, body, signal, route) => postJson(url, headers, body, signal, route),
+    sse: (url, headers, body, signal, onEvent, route) => postSse(url, headers, body, signal, onEvent, route),
+  };
 }

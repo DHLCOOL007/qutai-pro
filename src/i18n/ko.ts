@@ -3084,4 +3084,6 @@ export const ko: Record<keyof typeof en, string> = {
   'qa.coreNote': "DOM 시나리오는 전용 에이전트 웹 뷰에서 번들 픽스처로 실행되고, 로직 시나리오는 앱과 같은 정책, 원장, 개인정보, 전송 코드를 사용합니다.",
   'qa.shareCsv': "CSV 공유",
   'qa.workflowPreview': "워크플로 미리보기(데이터만)",
+  'qa.runAll': "모든 자동 검사 실행",
+  'qa.copySummary': "요약 복사",
 };

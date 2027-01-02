@@ -3085,4 +3085,6 @@ export const id: Record<keyof typeof en, string> = {
   'qa.coreNote': "Skenario DOM berjalan di tampilan web agen khusus pada fixture bawaan; skenario logika memakai kode kebijakan, ledger, privasi, dan transport yang sama dengan aplikasi.",
   'qa.shareCsv': "Bagikan CSV",
   'qa.workflowPreview': "Pratinjau alur (hanya data)",
+  'qa.runAll': "Jalankan Semua Pemeriksaan Otomatis",
+  'qa.copySummary': "Salin ringkasan",
 };

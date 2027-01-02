@@ -3071,4 +3071,6 @@ export const de: Record<keyof typeof en, string> = {
   'qa.coreNote': "DOM-Szenarien laufen in der dedizierten Agent-Webansicht auf gebündelten Fixtures; Logik-Szenarien nutzen denselben Richtlinien-, Ledger-, Datenschutz- und Transportcode wie die App.",
   'qa.shareCsv': "CSV teilen",
   'qa.workflowPreview': "Workflow-Vorschau (nur Daten)",
+  'qa.runAll': "Alle automatisierten Prüfungen ausführen",
+  'qa.copySummary': "Zusammenfassung kopieren",
 };

@@ -479,6 +479,16 @@ export interface RuntimeHarness {
   document: FakeDocument;
   bridgeMessages: unknown[];
   refCount: () => number;
+  /** Timers the runtime scheduled but has not fired yet (manual clock). */
+  pendingTimerCount: () => number;
+  /**
+   * Fires every pending timer in delay order, including timers those
+   * timers schedule. The runtime's clock is manual: nothing fires on
+   * wall-clock time, so tests assert before/after firing instead of
+   * sleeping past a debounce window (the old 350 ms sleeps flaked
+   * under load when the 300 ms notice debounce had not elapsed).
+   */
+  runPendingTimers: () => void;
 }
 
 /** Loads a fixture HTML file and executes the bundled runtime against it. */
@@ -491,6 +501,25 @@ export function loadRuntimeHtml(html: string, href = 'https://example.com/page')
   FakeMutationObserver.instances = [];
   const document = new FakeDocument(parseHtml(html), href);
   const bridgeMessages: unknown[] = [];
+  // Manual clock injected into the runtime sandbox (see RuntimeHarness).
+  const timers = new Map<number, { fn: () => void; delay: number }>();
+  let nextTimerId = 1;
+  const fakeSetTimeout = (fn: () => void, delay = 0): number => {
+    const id = nextTimerId++;
+    timers.set(id, { fn, delay });
+    return id;
+  };
+  const fakeClearTimeout = (id: number): void => {
+    timers.delete(id);
+  };
+  const runPendingTimers = (): void => {
+    for (let guard = 0; timers.size > 0; guard++) {
+      if (guard > 1000) throw new Error('runPendingTimers: timers keep rescheduling');
+      const [id, timer] = [...timers.entries()].sort((a, b) => a[1].delay - b[1].delay || a[0] - b[0])[0];
+      timers.delete(id);
+      timer.fn();
+    }
+  };
   class FakeInputElement extends FakeElement {}
   class FakeTextAreaElement extends FakeElement {}
   const sandbox: Record<string, unknown> = {
@@ -505,8 +534,8 @@ export function loadRuntimeHtml(html: string, href = 'https://example.com/page')
     Event: FakeEvent,
     URL,
     console,
-    setTimeout,
-    clearTimeout,
+    setTimeout: fakeSetTimeout,
+    clearTimeout: fakeClearTimeout,
     HTMLInputElement: FakeInputElement,
     HTMLTextAreaElement: FakeTextAreaElement,
     webkit: {
@@ -529,6 +558,8 @@ export function loadRuntimeHtml(html: string, href = 'https://example.com/page')
     document,
     bridgeMessages,
     refCount: () => runtime._refCount(),
+    pendingTimerCount: () => timers.size,
+    runPendingTimers,
   };
 }
 

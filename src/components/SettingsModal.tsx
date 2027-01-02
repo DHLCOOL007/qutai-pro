@@ -54,7 +54,7 @@ import { BackupScreen, type ServerRestoreJob } from './BackupScreen';
 import { ServerBackupSection } from './ServerBackupSection';
 import { serverBackupEnabled } from '../backup/server';
 import { CalendarChoiceScreen } from './CalendarChoiceScreen';
-import { AiChoice, aiChoiceProblem, AiProviderFields, cleanAiChoice } from './AiProviderFields';
+import { AiChoice, aiChoiceProblem, AiProviderFields, cleanAiChoice, depositAndScrubAiChoice } from './AiProviderFields';
 import { ensureAiConsent } from './AiConsent';
 import { backStep, pickAi as pickAiFields, type SettingsPage } from './settingsNavigation';
 import { ClearDataScreen, ClearOptions } from './ClearDataScreen';
@@ -185,7 +185,10 @@ function SettingsPages({
       const endpoint = getProvider(clean.provider).needsEndpoint ? clean.customBaseUrl : undefined;
       if (!(await ensureAiConsent({ provider: clean.provider, endpoint }))) return;
     }
-    onChange(clean);
+    // AI-39: typed keys go to the Keychain; only presence stays in JS state.
+    const scrubbed = await depositAndScrubAiChoice(clean);
+    setAi(scrubbed);
+    onChange(scrubbed);
   };
   const configured = isConfigured(settings, settings.provider);
 

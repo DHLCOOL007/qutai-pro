@@ -28,6 +28,11 @@ import {
 import type { NativePolicyKernel, PolicyActionDescriptor } from './agentRuntime/policy';
 import type { ProtectedChunkEvent, ProtectedRequest } from './agentRuntime/protectedTransport';
 import { validateProtectedRequest } from './agentRuntime/protectedTransport';
+import {
+  registerNativeVault,
+  type NativeDispatchRequest,
+  type NativeVaultBridge,
+} from '../ai/credentialVault';
 
 /**
  * The only importer of the QutaiAgentWebView native module
@@ -78,6 +83,19 @@ type NativeAgentWebViewModule = {
   protectedHasCredential(provider: string): Promise<unknown>;
   protectedDispatch(request: unknown): Promise<unknown>;
   protectedRecordCost(nanos: number): Promise<unknown>;
+  // AI-39 legacy-assistant vault + gateway dispatch.
+  vaultStoreKeys(slot: string, keys: string[]): Promise<unknown>;
+  vaultKeyInfo(slot: string): Promise<unknown>;
+  vaultClearKeys(slot: string): Promise<unknown>;
+  vaultCopyKeys(fromSlot: string, toSlot: string): Promise<unknown>;
+  vaultKeysForBackup(slot: string): Promise<unknown>;
+  vaultStoreCustomHeaders(slot: string, headers: unknown): Promise<unknown>;
+  vaultCustomHeaderInfo(slot: string): Promise<unknown>;
+  vaultCustomHeadersForBackup(): Promise<unknown>;
+  vaultBindCustomEndpoint(slot: string, baseUrl: string): Promise<unknown>;
+  vaultBindCreditsEndpoint(baseUrl: string): Promise<unknown>;
+  vaultDispatch(request: unknown): Promise<unknown>;
+  vaultCancelDispatch(requestId: string): Promise<unknown>;
   addListener(
     event: 'onAgentWebViewEvent' | 'onAgentPolicyEvent' | 'onProtectedChunk',
     listener: (payload: unknown) => void,
@@ -377,3 +395,81 @@ export async function protectedDispatch(requestId: string, req: ProtectedRequest
 export async function protectedRecordCost(nanos: number): Promise<void> {
   await requireNative().protectedRecordCost(nanos);
 }
+
+/**
+ * AI-39: register the credential vault bridge (src/ai/credentialVault.ts).
+ * Keys go into the Keychain one way; presence/hash info comes back; the
+ * only raw-key return path is the explicit backup opt-in. Dispatch goes
+ * through the same Swift gateway as protected tasks, with the key for the
+ * requested index injected natively.
+ */
+function okOf(value: unknown): boolean {
+  return asRecord(value).ok === true;
+}
+
+const vaultBridge: NativeVaultBridge = {
+  async storeKeys(slot, keys) {
+    return okOf(await requireNative().vaultStoreKeys(slot, keys));
+  },
+  async keyInfo(slot) {
+    const result = asRecord(await requireNative().vaultKeyInfo(slot));
+    return {
+      count: typeof result.count === 'number' ? result.count : 0,
+      hashes: Array.isArray(result.hashes) ? result.hashes.filter((h): h is string => typeof h === 'string') : [],
+    };
+  },
+  async clearKeys(slot) {
+    return okOf(await requireNative().vaultClearKeys(slot));
+  },
+  async copyKeys(fromSlot, toSlot) {
+    return okOf(await requireNative().vaultCopyKeys(fromSlot, toSlot));
+  },
+  async keysForBackup(slot) {
+    const result = asRecord(await requireNative().vaultKeysForBackup(slot));
+    return Array.isArray(result.keys) ? result.keys.filter((k): k is string => typeof k === 'string') : [];
+  },
+  async storeCustomHeaders(slot, headers) {
+    return okOf(await requireNative().vaultStoreCustomHeaders(slot, headers));
+  },
+  async customHeaderInfo(slot) {
+    const result = asRecord(await requireNative().vaultCustomHeaderInfo(slot));
+    return {
+      names: Array.isArray(result.names) ? result.names.filter((n): n is string => typeof n === 'string') : [],
+      hashes: Array.isArray(result.hashes) ? result.hashes.filter((h): h is string => typeof h === 'string') : [],
+    };
+  },
+  async customHeadersForBackup() {
+    const result = asRecord(await requireNative().vaultCustomHeadersForBackup());
+    if (!Array.isArray(result.headers)) return [];
+    return result.headers.flatMap((h) => {
+      const row = h as { name?: unknown; value?: unknown } | null;
+      return row && typeof row.name === 'string' && typeof row.value === 'string'
+        ? [{ name: row.name, value: row.value }]
+        : [];
+    });
+  },
+  async bindCustomEndpoint(slot, baseUrl) {
+    return okOf(await requireNative().vaultBindCustomEndpoint(slot, baseUrl));
+  },
+  async bindCreditsEndpoint(baseUrl) {
+    return okOf(await requireNative().vaultBindCreditsEndpoint(baseUrl));
+  },
+  async dispatch(req: NativeDispatchRequest) {
+    const result = asRecord(await requireNative().vaultDispatch({ ...req }));
+    const headers: Record<string, string> = {};
+    if (result.headers && typeof result.headers === 'object') {
+      for (const [k, v] of Object.entries(result.headers as Record<string, unknown>)) {
+        if (typeof v === 'string') headers[k] = v;
+      }
+    }
+    return { status: typeof result.status === 'number' ? result.status : 0, headers };
+  },
+  async cancelDispatch(requestId) {
+    await requireNative().vaultCancelDispatch(requestId);
+  },
+  subscribeChunks(listener) {
+    return subscribeProtectedChunks(listener);
+  },
+};
+
+if (native) registerNativeVault(vaultBridge);

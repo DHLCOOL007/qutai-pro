@@ -12,7 +12,13 @@ import { catalogModel } from './openrouterModels';
 import { aiConsent } from './consent';
 import { ConsentNeededError } from './consentLogic';
 import { pruneScreenshots } from './pruneImages';
-import { withKeyRotation } from './keyRotation';
+import { parseApiKeys, withKeyIndexRotation, withKeyRotation } from './keyRotation';
+import {
+  nativeVault,
+  vaultAvailable,
+  vaultKeyCount,
+  vaultSlot,
+} from './credentialVault';
 import { AttemptBudget } from './attemptBudget';
 import type { Provider, ProviderId } from './types';
 
@@ -23,6 +29,69 @@ import type { Provider, ProviderId } from './types';
  * to the AI" before it goes out. Recording never throws, so it can't fail a request. The reply's usage is priced here
  * (cost.ts; a cost the adapter already set, such as a server's charge, is kept) and added to the log entry.
  */
+/**
+ * One request on the native-vault path. Saved keys rotate by index. A key
+ * field still present in JS (typed in setup/settings and not saved yet, or a
+ * migration that could not be verified) is deposited into the pending slot,
+ * used from there, and cleared afterwards — dispatch is native either way.
+ * The custom endpoint's typed extra headers and address get the same
+ * pending treatment; saved ones are bound/injected natively.
+ */
+async function callWithVaultKeys(
+  provider: Provider,
+  req: Parameters<Provider['call']>[0],
+  budget: AttemptBudget,
+): ReturnType<Provider['call']> {
+  const bridge = nativeVault()!;
+  const typedKeys = parseApiKeys(req.apiKey);
+  const typedHeaders = (req.extraHeaders ?? []).filter((h) => h.value.trim());
+  const pending = typedKeys.length > 0 || typedHeaders.length > 0;
+  let slot = req.credentialSlot ?? vaultSlot(provider.id);
+  let keyCount = req.keyCount ?? vaultKeyCount(provider.id);
+  try {
+    if (pending) {
+      slot = vaultSlot(provider.id, true);
+      if (typedKeys.length) {
+        await bridge.storeKeys(slot, typedKeys);
+        keyCount = typedKeys.length;
+      } else {
+        // No typed key: the pending slot mirrors the saved list natively.
+        await bridge.copyKeys(vaultSlot(provider.id), slot);
+        keyCount = vaultKeyCount(provider.id);
+      }
+      if (provider.id === 'custom') {
+        if (req.endpoint) await bridge.bindCustomEndpoint('pending', req.endpoint);
+        await bridge.storeCustomHeaders('pending', req.extraHeaders ?? []);
+      }
+    } else if (provider.id === 'custom' && req.endpoint) {
+      // The saved address is bound at save time; binding again is idempotent
+      // and covers a restore that arrived by another path.
+      await bridge.bindCustomEndpoint('saved', req.endpoint);
+    }
+    return await withKeyIndexRotation(
+      { provider: provider.id, keyCount, signal: req.signal, budget },
+      (keyIndex) =>
+        provider.call({
+          ...req,
+          apiKey: '',
+          keyCount,
+          keyIndex,
+          credentialSlot: slot,
+          // Header values never travel in JS on this path; names only.
+          extraHeaders: (req.extraHeaders ?? []).map((h) => ({ name: h.name, value: '' })),
+        }),
+    );
+  } finally {
+    if (pending) {
+      await bridge.clearKeys(vaultSlot(provider.id, true)).catch(() => false);
+      if (provider.id === 'custom') {
+        await bridge.storeCustomHeaders('pending', []).catch(() => false);
+        await bridge.bindCustomEndpoint('pending', '').catch(() => false);
+      }
+    }
+  }
+}
+
 function recorded(provider: Provider): Provider {
   // Over the adapter rather than a copy of it, so labels that follow the app's language stay getters.
   const wrapped: Provider = Object.create(provider);
@@ -36,11 +105,17 @@ function recorded(provider: Provider): Provider {
     try {
       // Multi-key auto-rotation: several comma/newline-separated keys rotate on 429/503/500
       // (ai/keyRotation.ts); a single key backs off on 429. The loop never stops for a rate limit.
-      reply = await withKeyRotation(
-        { provider: provider.id, keyField: req.apiKey, signal: req.signal, budget: req.attemptBudget ?? new AttemptBudget(25) },
-        (apiKey) =>
-          provider.call({ ...req, apiKey }),
-      );
+      // Native vault (AI-39): rotation is by index into the Keychain list and
+      // the request carries no key at all; Swift injects it at dispatch.
+      const budget = req.attemptBudget ?? new AttemptBudget(25);
+      if (vaultAvailable() && provider.id !== 'qutai') {
+        reply = await callWithVaultKeys(provider, req, budget);
+      } else {
+        reply = await withKeyRotation(
+          { provider: provider.id, keyField: req.apiKey, signal: req.signal, budget },
+          (apiKey) => provider.call({ ...req, apiKey }),
+        );
+      }
     } catch (e) {
       // Qutai Credits: a request that failed part-way may still have been charged.
       const charged = failedRequestCost(e);
@@ -110,12 +185,16 @@ export type AiConfig = {
 export function isConfigured(cfg: AiConfig, id: ProviderId): boolean {
   if (id === 'qutai') return creditsReady();
   if (getProvider(id).needsEndpoint) return !!cfg.customBaseUrl.trim() && !!cfg.models[id]?.trim();
-  return !!cfg.apiKeys[id]?.trim();
+  // Native vault: presence is a count, not a JS-held key (AI-39). A typed,
+  // unsaved field still counts, so setup/settings behave as before saving.
+  return !!cfg.apiKeys[id]?.trim() || (vaultAvailable() && vaultKeyCount(id) > 0);
 }
 
 export type RequestTarget = {
   provider: ProviderId;
   model: string;
+  /** Native vault key count for this provider (AI-39); apiKey is '' then. */
+  keyCount?: number;
   apiKey: string;
   endpoint?: string;
   extraHeaders?: CustomHeader[];
@@ -132,8 +211,22 @@ export type RequestTarget = {
 export function requestTarget(cfg: AiConfig, id: ProviderId, model = cfg.models[id]): RequestTarget {
   const provider = getProvider(id);
   // Qutai Credits never gets a key: the server's own is used, on the server.
-  const base: RequestTarget = { provider: id, model, apiKey: id === 'qutai' ? '' : (cfg.apiKeys[id] ?? ''), images: true };
-  if (provider.needsEndpoint) return { ...base, endpoint: cfg.customBaseUrl, extraHeaders: cfg.customHeaders, images: cfg.customImages };
+  // Native vault: a saved key stays in the Keychain (count only here); a
+  // typed, unsaved field is passed through and deposited pending at dispatch.
+  const typed = id === 'qutai' ? '' : (cfg.apiKeys[id] ?? '');
+  const base: RequestTarget = {
+    provider: id,
+    model,
+    apiKey: typed,
+    ...(vaultAvailable() && id !== 'qutai' ? { keyCount: vaultKeyCount(id) } : {}),
+    images: true,
+  };
+  if (provider.needsEndpoint) {
+    const extraHeaders = vaultAvailable()
+      ? cfg.customHeaders.map((h) => ({ name: h.name, value: h.value }))
+      : cfg.customHeaders;
+    return { ...base, endpoint: cfg.customBaseUrl, extraHeaders, images: cfg.customImages };
+  }
   if (!provider.catalog) return base;
   const info = catalogModel(model);
   return { ...base, images: info?.images ?? true, ...(info?.maxOutput ? { maxOutputTokens: info.maxOutput } : {}) };

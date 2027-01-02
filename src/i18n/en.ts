@@ -3079,4 +3079,6 @@ export const en = {
   'qa.coreNote': "DOM scenarios run in the dedicated agent web view on bundled fixtures; logic scenarios run the same policy, ledger, privacy and transport code as the app.",
   'qa.shareCsv': "Share CSV",
   'qa.workflowPreview': "Workflow preview (data only)",
+  'qa.runAll': "Run All Automated Checks",
+  'qa.copySummary': "Copy summary",
 } as const;

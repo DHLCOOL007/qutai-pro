@@ -391,6 +391,10 @@ test('benchmark summary: completion, false-success, median/p95, honest SKIP', ()
   assert.equal(skip.medianLatencyMs, null, 'SKIP never fabricates metrics');
   assert.equal(BENCHMARK_MODES.length, 4);
   assert.deepEqual(BENCHMARK_MODES.map((m) => m.id), ['A', 'B', 'C', 'D']);
+  // Mode B resolves the real Flash-Lite catalog model (no SKIP-for-catalog).
+  assert.equal(BENCHMARK_MODES[1].model, 'gemini-3.5-flash-lite');
+  assert.ok(read('src/ai/gemini.ts').includes("'gemini-3.5-flash-lite'"), 'Flash-Lite in Gemini catalog');
+  assert.ok(!read('src/agent/deviceQa.ts').includes('no Flash-Lite model'), 'mode B no longer catalog-SKIPs');
 });
 
 test('QA report carries numerators and denominators', () => {

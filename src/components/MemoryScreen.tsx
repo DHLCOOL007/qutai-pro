@@ -54,6 +54,7 @@ import { reportStorageFailure } from '../storage/failures';
 /** The AI the user chose in settings, for "Organise for me"; null without a key. */
 export type MemoryAi = {
   provider: ProviderId;
+  keyCount?: number;
   apiKey: string;
   model: string;
   endpoint?: string;

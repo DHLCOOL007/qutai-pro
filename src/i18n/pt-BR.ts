@@ -3086,4 +3086,6 @@ export const ptBR: Record<keyof typeof en, string> = {
   'qa.coreNote': "Cenários DOM rodam na visualização dedicada com fixtures incluídas; cenários de lógica usam o mesmo código de política, registro, privacidade e transporte do app.",
   'qa.shareCsv': "Compartilhar CSV",
   'qa.workflowPreview': "Prévia do fluxo (somente dados)",
+  'qa.runAll': "Executar todas as verificações automatizadas",
+  'qa.copySummary': "Copiar resumo",
 };

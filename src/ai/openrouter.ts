@@ -31,7 +31,11 @@ export const openrouter: Provider = {
   webSearch: false,
   call: createChatCompletionsCall({
     id: 'openrouter',
-    endpoint: (req) => ({ url: CHAT_URL, headers: { authorization: `Bearer ${req.apiKey}`, ...ATTRIBUTION } }),
+    // Native vault (AI-39): with no JS-held key no Authorization header is built; Swift injects it.
+    endpoint: (req) => ({
+      url: CHAT_URL,
+      headers: { ...(req.apiKey ? { authorization: `Bearer ${req.apiKey}` } : {}), ...ATTRIBUTION },
+    }),
     maxTokens: (req) => ({
       field: 'max_completion_tokens',
       value: Math.min(MAX_OUTPUT, req.maxOutputTokens ?? MAX_OUTPUT),

@@ -83,6 +83,8 @@ export type AgentOptions = ToolContext & {
   provider: ProviderId;
   apiKey: string;
   model: string;
+  /** Native vault key count (AI-39); apiKey is '' then. */
+  keyCount?: number;
   /** Base URL for the custom endpoint. */
   endpoint?: string;
   /** The custom endpoint's extra headers. */
@@ -270,6 +272,7 @@ async function runSteps(opts: AgentOptions, meter: ReturnType<typeof createAnswe
     const ask = () =>
       whileRequestInFlight(holdKey, () => provider.call({
         apiKey: opts.apiKey,
+        keyCount: opts.keyCount,
         model: opts.model,
         system: prompt.text + (step === maxSteps - 1 ? LAST_STEP_PROMPT : ''),
         tools: opts.memory ? [...TOOLS, ...MEMORY_TOOLS] : TOOLS,

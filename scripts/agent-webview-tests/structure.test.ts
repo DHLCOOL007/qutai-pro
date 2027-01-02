@@ -180,13 +180,18 @@ test('the closed command set agrees across Swift enum, module functions and Type
   assert.deepEqual([...enumCases].sort(), [...AGENT_WEBVIEW_COMMAND_TYPES].sort());
   const asyncFunctions = [...moduleSwift.matchAll(/AsyncFunction\("(\w+)"\)/g)].map((m) => m[1]);
   // Checkpoint 3 adds the policy/ledger/transport functions beside the
-  // closed session command set; nothing else may appear.
+  // closed session command set; AI-39 adds the credential-vault functions;
+  // nothing else may appear.
   const checkpoint3 = [
     'policyClassifyAndAuthorize', 'policyConsumeApproval', 'policyPause',
     'policyResume', 'policyStop', 'policyInvalidateApprovals',
     'ledgerBeginDispatch', 'ledgerTransition', 'ledgerState',
     'ledgerRecoveryCard', 'ledgerResolveUnknown', 'protectedStoreCredential',
     'protectedHasCredential', 'protectedDispatch', 'protectedRecordCost',
+    'vaultStoreKeys', 'vaultKeyInfo', 'vaultClearKeys', 'vaultCopyKeys',
+    'vaultKeysForBackup', 'vaultStoreCustomHeaders', 'vaultCustomHeaderInfo',
+    'vaultCustomHeadersForBackup', 'vaultBindCustomEndpoint',
+    'vaultBindCreditsEndpoint', 'vaultDispatch', 'vaultCancelDispatch',
   ];
   assert.deepEqual(
     [...asyncFunctions].sort(),

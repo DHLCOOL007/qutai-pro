@@ -1,5 +1,7 @@
 import { getDb, getJson as readJson, setJson, withDb } from '../storage/db';
 import { getJson } from './http';
+import { nativeVault, vaultAvailable, vaultKeyCount, vaultSlot } from './credentialVault';
+import { parseApiKeys } from './keyRotation';
 import { CatalogModel, parseCatalog } from './openrouterCatalog';
 
 const MODELS_URL = 'https://openrouter.ai/api/v1/models?supported_parameters=tools';
@@ -31,6 +33,27 @@ export function loadCatalog(): Promise<Catalog | null> {
 
 /** Fetches the catalogue with the user's key (models their account can't use may still be listed) and caches it. */
 export async function refreshCatalog(apiKey: string, signal?: AbortSignal): Promise<Catalog> {
+  // Native vault (AI-39): dispatch through the gateway; a typed, unsaved key
+  // is deposited pending and cleared after, a saved one is injected by index.
+  if (vaultAvailable()) {
+    const bridge = nativeVault()!;
+    const typed = parseApiKeys(apiKey);
+    const slot = typed.length ? vaultSlot('openrouter', true) : vaultSlot('openrouter');
+    try {
+      if (typed.length) await bridge.storeKeys(slot, typed);
+      const json = await getJson<unknown>(MODELS_URL, {}, signal, {
+        provider: 'openrouter',
+        slot,
+        keyIndex: typed.length || vaultKeyCount('openrouter') > 0 ? 0 : null,
+      });
+      const next: Catalog = { at: Date.now(), models: parseCatalog(json) };
+      publish(next);
+      void withDb('openrouter.cache', (db) => setJson(db, CACHE_KEY, next));
+      return next;
+    } finally {
+      if (typed.length) await bridge.clearKeys(slot).catch(() => false);
+    }
+  }
   const json = await getJson<unknown>(MODELS_URL, apiKey ? { authorization: `Bearer ${apiKey}` } : {}, signal);
   const next: Catalog = { at: Date.now(), models: parseCatalog(json) };
   publish(next);

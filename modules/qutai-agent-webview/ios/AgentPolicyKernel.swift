@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import UIKit
 
@@ -55,18 +56,19 @@ struct AgentPolicyDescriptor {
     )
   }
 
-  /// FNV-1a 64-bit over UTF-16 code units, low byte then high byte.
-  /// Mirrors `payloadHash` in policy.ts exactly.
+  /// SHA-256 over the UTF-8 bytes of the exact payload preview, rendered
+  /// as "sha256:<64 lowercase hex>". The prefix is the hash version: it
+  /// travels with the value into the ledger's payload_hash column and the
+  /// recovery card, so a persisted hash is self-describing. Rows written
+  /// before V1.0.1 carry a bare 16-hex legacy hash instead; those are
+  /// display-only history (approvals are in-memory, 60 s TTL, and never
+  /// survive an upgrade, and the raw payload is never stored, so there is
+  /// nothing to rehash and no comparison a legacy hash can pass against a
+  /// fresh one). Mirrors `payloadHash` in policy.ts exactly (UTF-8 both
+  /// sides; the pre-V1.0.1 pair hashed UTF-16 code units).
   var payloadHash: String {
-    var hash: UInt64 = 0xcbf29ce484222325
-    let prime: UInt64 = 0x100000001b3
-    for unit in payloadPreview.utf16 {
-      hash ^= UInt64(unit & 0xff)
-      hash = hash &* prime
-      hash ^= UInt64((unit >> 8) & 0xff)
-      hash = hash &* prime
-    }
-    return String(format: "%016llx", hash)
+    let digest = CryptoKit.SHA256.hash(data: Data(payloadPreview.utf8))
+    return "sha256:" + digest.map { String(format: "%02x", $0) }.joined()
   }
 }
 

@@ -137,6 +137,11 @@ export const PRICES: PriceRow[] = [
     input: usd('1.50'), cacheRead: usd('0.15'), output: usd('7.50'),
     search: 14_000, source: GEMINI, read: '2026-11-16',
   },
+  {
+    provider: 'gemini', model: 'gemini-3.5-flash-lite',
+    input: usd('0.30'), cacheRead: usd('0.03'), output: usd('2.50'),
+    search: 14_000, source: GEMINI, read: '2027-01-02',
+  },
 ];
 
 const DAY = 86_400_000;

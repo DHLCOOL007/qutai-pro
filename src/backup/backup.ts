@@ -10,6 +10,7 @@ import { dismissPresentedScreens } from '../device/dismissScreens';
 import { readNewTabSections, restoreNewTabSections } from '../storage/newTabSections';
 import * as SecureStore from 'expo-secure-store';
 import { parseState, STATE_KEY } from './server/logic';
+import { nativeVault, vaultAvailable, vaultKeyCount, vaultSlot } from '../ai/credentialVault';
 
 import { loadScriptKey } from '../device/scriptKey';
 import { shareBackupFile } from '../device/backupFile';
@@ -26,6 +27,8 @@ import {
 import { decryptBackup, encryptBackup, Progress } from './crypto';
 import { applyBackup, ApplyMode, collectBackup, ExportChoice } from './database';
 import { BackupPayload, BackupSettings, PAYLOAD_VERSION, parseBackup, serializeBackup } from './payload';
+
+const nativeKeyPresent = (id: ProviderId) => vaultKeyCount(id) > 0;
 
 // The server backup's state is read with the options it is written with (src/backup/server/index.ts).
 const SERVER_STATE_OPTIONS: SecureStore.SecureStoreOptions = { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY };
@@ -210,11 +213,28 @@ export async function buildBackupFile(options: ExportOptions, password: string, 
   const serverState = await SecureStore.getItemAsync(STATE_KEY, SERVER_STATE_OPTIONS).catch(() => null);
   if (serverState) payload.serverBackup = parseState(serverState).prefs;
   if (options.apiKeys) {
+    // Explicit opt-in only (the default export carries no keys). With the
+    // native vault (AI-39) keys are retrieved from the Keychain at this
+    // export moment and never held as ambient JS state; without it they
+    // come from settings as before.
     const keys: Partial<Record<ProviderId, string>> = {};
-    for (const id of PROVIDER_ORDER) if (settings.apiKeys[id]) keys[id] = settings.apiKeys[id];
-    if (Object.keys(keys).length) payload.apiKeys = keys;
-    // The custom endpoint's extra headers can hold tokens, so they go only where the keys go.
-    if (settings.customHeaders.length) payload.customHeaders = settings.customHeaders;
+    if (vaultAvailable()) {
+      const bridge = nativeVault()!;
+      for (const id of PROVIDER_ORDER) {
+        if (id === 'qutai') continue;
+        const list = await bridge.keysForBackup(vaultSlot(id));
+        if (list.length) keys[id] = list.join('\n');
+        else if (settings.apiKeys[id]) keys[id] = settings.apiKeys[id];
+      }
+      if (Object.keys(keys).length) payload.apiKeys = keys;
+      const headers = await bridge.customHeadersForBackup();
+      if (headers.length) payload.customHeaders = headers;
+    } else {
+      for (const id of PROVIDER_ORDER) if (settings.apiKeys[id]) keys[id] = settings.apiKeys[id];
+      if (Object.keys(keys).length) payload.apiKeys = keys;
+      // The custom endpoint's extra headers can hold tokens, so they go only where the keys go.
+      if (settings.customHeaders.length) payload.customHeaders = settings.customHeaders;
+    }
   }
   return encryptBackup(new TextEncoder().encode(serializeBackup(payload)), password, osRandomBytes, onProgress);
 }
@@ -303,7 +323,11 @@ export function mergeSettings(current: Settings, p: BackupPayload, mode: ApplyMo
   if (withKeys && p.apiKeys) {
     for (const id of PROVIDER_ORDER) {
       const key = p.apiKeys[id];
-      if (key && (mode === 'replace' || !current.apiKeys[id])) next.apiKeys[id] = key;
+      // Imported keys land in next.apiKeys only until saveSettings deposits
+      // them into the Keychain and scrubs the object (AI-39); merge fills
+      // providers with no key here (JS field or native presence).
+      const hasHere = !!current.apiKeys[id] || (vaultAvailable() && nativeKeyPresent(id));
+      if (key && (mode === 'replace' || !hasHere)) next.apiKeys[id] = key;
     }
   }
   if (withKeys && p.customHeaders && (mode === 'replace' || !current.customHeaders.length))

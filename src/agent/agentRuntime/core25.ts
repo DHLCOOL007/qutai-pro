@@ -801,14 +801,14 @@ export type BenchmarkModeId = 'A' | 'B' | 'C' | 'D';
 export interface BenchmarkMode {
   id: BenchmarkModeId;
   title: string;
-  /** Model id for cloud modes; null for local. B has no catalog model. */
+  /** Model id for cloud modes; null for local. */
   model: string | null;
   visual: boolean;
 }
 
 export const BENCHMARK_MODES: readonly BenchmarkMode[] = [
   { id: 'A', title: 'Local Deterministic', model: null, visual: false },
-  { id: 'B', title: 'Flash-Lite Structured', model: null, visual: false },
+  { id: 'B', title: 'Flash-Lite Structured', model: 'gemini-3.5-flash-lite', visual: false },
   { id: 'C', title: 'Flash Structured', model: 'gemini-3.8-flash', visual: false },
   { id: 'D', title: 'Flash Visual', model: 'gemini-3.8-flash', visual: true },
 ];

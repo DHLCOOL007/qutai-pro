@@ -146,6 +146,7 @@ Moved to Details (ids retired, not reused): `PROD-5`
 | `AI-36` | Sending with no AI set up says "choose an AI provider in Settings" and names no provider. | Owner | 2026-11-23 |
 | `AI-37` | A streamed answer that doesn't end properly is not an answer: Anthropic without its stop reason is an error, half a tool call's arguments runs no tool, ten minutes of silence is a timeout. | Default | 2026-11-26 |
 | `AI-38` | Multi-key auto-rotation is the only retry layer (429/500/503/529, ≤4/request, counted to 25/task, backoff ≤20s); cleartext http private-host iOS only; no cross-provider failover. | Owner | 2027-01-01 |
+| `AI-39` | Zero raw API keys in JS on iOS: all assistant cloud requests dispatch via the Swift gateway with Keychain injection by rotation index; SecureStore migration copy+hash-verify+wipe; custom origin bound natively; backup keys opt-in native retrieval only; non-native fallback documented. | Owner | 2027-01-02 |
 
 Moved to Details (ids retired, not reused): `AI-3`, `AI-20`, `AI-23`, `AI-10`, `AI-11`, `AI-12`
 

@@ -3086,4 +3086,6 @@ export const ja: Record<keyof typeof en, string> = {
   'qa.coreNote': "DOM シナリオは専用エージェント Web ビューで同梱フィクスチャを実行し、ロジックシナリオはアプリと同じポリシー、台帳、プライバシー、転送コードを使います。",
   'qa.shareCsv': "CSV を共有",
   'qa.workflowPreview': "ワークフローのプレビュー（データのみ）",
+  'qa.runAll': "すべての自動チェックを実行",
+  'qa.copySummary': "概要をコピー",
 };

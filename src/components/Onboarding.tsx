@@ -42,7 +42,7 @@ import { QutaiMark } from '../ui/QutaiMark';
 import { makeStyles, usePalette, radii, common } from '../ui/theme';
 import { Radio } from '../ui/Radio';
 import { ThemedSwitch } from '../ui/ThemedSwitch';
-import { AiProviderFields, cleanAiChoice } from './AiProviderFields';
+import { AiProviderFields, cleanAiChoice, depositAndScrubAiChoice } from './AiProviderFields';
 import { askCreditsDisclosure } from './CreditsDisclosure';
 import { ensureAiConsent } from './AiConsent';
 import { QutaiSetup } from './QutaiSetup';
@@ -238,7 +238,13 @@ export function Onboarding({ settings, legalOnly = false, permissionsOnly = fals
     if (steps.includes('profile')) markIntroOffered().catch(() => {});
     // Product analytics (pro builds): sent only if the user later allows it (src/analytics, SRV-31).
     noteSetupFinished();
-    onDone(finalSettings());
+    // AI-39: deposit typed keys into the Keychain before handing settings
+    // back, so raw keys never sit in app state.
+    void (async () => {
+      const final = finalSettings();
+      const scrubbed = await depositAndScrubAiChoice(final);
+      onDone({ ...final, ...scrubbed });
+    })();
   };
   /** The settings setup hands back (also saved with a restore from setup); `provider` overrides the draft's. */
   const finalSettings = (override?: Pick<Settings, 'provider'>): Settings => {

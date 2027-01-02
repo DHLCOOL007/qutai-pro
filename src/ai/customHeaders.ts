@@ -60,7 +60,13 @@ function isBlank(h: CustomHeader): boolean {
 }
 
 /** What is wrong with each row (null: fine or blank), in the same order as `headers`. */
-export function headerProblems(headers: CustomHeader[], apiKey: string): (HeaderError | null)[] {
+export function headerProblems(
+  headers: CustomHeader[],
+  apiKey: string,
+  /** Names whose values are already in the native vault (AI-39): an empty value keeps the saved secret. */
+  savedNames: readonly string[] = [],
+): (HeaderError | null)[] {
+  const saved = new Set(savedNames.map((n) => n.toLowerCase()));
   const seen = new Set<string>();
   return headers.map((h) => {
     if (isBlank(h)) return null;
@@ -75,7 +81,7 @@ export function headerProblems(headers: CustomHeader[], apiKey: string): (Header
     else if (lower === 'authorization' && apiKey.trim()) error = 'authWithKey';
     else if (seen.has(lower)) error = 'duplicate';
     else if (/[\r\n]/.test(h.value)) error = 'valueLineBreak';
-    else if (!h.value.trim()) error = 'valueEmpty';
+    else if (!h.value.trim() && !saved.has(lower)) error = 'valueEmpty';
     else if (!/^[\x20-\x7e\t]*$/.test(h.value)) error = 'valueChars';
     else if (h.value.trim().length > MAX_HEADER_VALUE) error = 'valueLong';
     if (name) seen.add(lower);
@@ -100,7 +106,9 @@ export function buildCustomHeaders(apiKey: string, extra: CustomHeader[] = []): 
   const out: Record<string, string> = {};
   const problems = headerProblems(extra, apiKey);
   extra.forEach((h, i) => {
-    if (!problems[i] && !isBlank(h)) out[h.name.trim().toLowerCase()] = h.value.trim();
+    // A names-only row (value in the native vault, AI-39) emits nothing here;
+    // Swift injects the stored value. An empty header must never be sent.
+    if (!problems[i] && !isBlank(h) && h.value.trim()) out[h.name.trim().toLowerCase()] = h.value.trim();
   });
   const key = apiKey.trim();
   if (key) out.authorization = `Bearer ${key}`;

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { ALLOW_CLEARTEXT } from '../ai/custom';
 import { detectCloudflareApi } from '../ai/cloudflare';
@@ -6,6 +6,15 @@ import { BaseUrlError, normalizeBaseUrl } from '../ai/customEndpoint';
 import { cleanCustomHeaders, CustomHeader, HeaderError, headerProblems, MAX_CUSTOM_HEADERS } from '../ai/customHeaders';
 import { Check, fetchCustomModels, testCustomEndpoint } from '../ai/customTest';
 import { firstApiKey } from '../ai/keyRotation';
+import {
+  clearVaultKeys,
+  maskedKeyLabel,
+  subscribeVault,
+  vaultAvailable,
+  vaultCustomHeaderNames,
+  vaultKeyCount,
+  vaultVersion,
+} from '../ai/credentialVault';
 import type { MessageKey } from '../i18n';
 import { t } from '../i18n';
 import type { Settings } from '../storage/settings';
@@ -50,8 +59,12 @@ const HEADER_ERRORS: Record<HeaderError, MessageKey> = {
 };
 
 /** The first problem with the extra headers, as a message naming the header (never its value), or null. */
-export function customHeadersProblem(headers: CustomHeader[], apiKey: string): string | null {
-  const problems = headerProblems(headers, apiKey);
+export function customHeadersProblem(
+  headers: CustomHeader[],
+  apiKey: string,
+  savedNames: readonly string[] = [],
+): string | null {
+  const problems = headerProblems(headers, apiKey, savedNames);
   const i = problems.findIndex(Boolean);
   return i < 0 ? null : t(HEADER_ERRORS[problems[i]!], { name: headers[i].name.trim() });
 }
@@ -96,8 +109,12 @@ export function CustomEndpointFields({ value, onChange }: { value: Value; onChan
   useEffect(() => () => controller.current?.abort(), []);
 
   const set = (patch: Partial<Value>) => onChange({ ...value, ...patch });
+  useSyncExternalStore(subscribeVault, vaultVersion, vaultVersion);
   const headers = value.customHeaders;
-  const headerErrors = headerProblems(headers, firstApiKey(apiKey));
+  const savedNames = vaultAvailable() ? vaultCustomHeaderNames() : [];
+  const keyPresence = firstApiKey(apiKey) || (vaultAvailable() && vaultKeyCount('custom') > 0 ? 'saved' : '');
+  const headerErrors = headerProblems(headers, keyPresence, savedNames);
+  const savedMasked = vaultAvailable() && !apiKey.trim() ? maskedKeyLabel('custom') : '';
   // Blank rows dropped; a row with a problem is left out when sending (customHeaders.ts).
   const sentHeaders = cleanCustomHeaders(headers);
   const setHeader = (i: number, patch: Partial<CustomHeader>) =>
@@ -221,12 +238,22 @@ export function CustomEndpointFields({ value, onChange }: { value: Value; onChan
         style={styles.input}
         value={apiKey}
         onChangeText={(key) => set({ apiKeys: { ...value.apiKeys, custom: key } })}
-        placeholder={t('custom.apiKeyPlaceholder')}
+        placeholder={savedMasked || t('custom.apiKeyPlaceholder')}
         autoCapitalize="none"
         autoCorrect={false}
         secureTextEntry
       />
-      <Text style={styles.hint}>{t('settings.keyHint')} {t('settings.multiKeyHint')}</Text>
+      <Text style={styles.hint}>
+        {t('settings.keyHint')} {t('settings.multiKeyHint')}
+        {savedMasked ? (
+          <>
+            {' '}
+            <Text style={styles.link} onPress={() => void clearVaultKeys('custom')} accessibilityRole="button">
+              {t('custom.headerRemoveShort')}
+            </Text>
+          </>
+        ) : null}
+      </Text>
 
       <Text style={styles.label}>{t('custom.headers')}</Text>
       <Text style={styles.hint}>{t('custom.headersHint')}</Text>
@@ -257,7 +284,11 @@ export function CustomEndpointFields({ value, onChange }: { value: Value; onChan
             style={styles.input}
             value={h.value}
             onChangeText={(v) => setHeader(i, { value: v })}
-            placeholder={t('custom.headerValue')}
+            placeholder={
+              !h.value && savedNames.some((n) => n.toLowerCase() === h.name.trim().toLowerCase())
+                ? '••••••••'
+                : t('custom.headerValue')
+            }
             accessibilityLabel={t('custom.headerValue')}
             autoCapitalize="none"
             autoCorrect={false}

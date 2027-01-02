@@ -15,6 +15,8 @@ import { newSentId, recordSent } from '../storage/sentLog';
 import { formatCredits, separators } from './format';
 import { createCreditsProvider } from './provider';
 import { createCreditsStore, type CreditsState } from './store';
+import { nativeVault, vaultAvailable } from '../ai/credentialVault';
+import { nativeFetch } from '../ai/nativeTransport';
 
 /**
  * Qutai Credits in the app (pro mode only, `creditsEnabled`): the client, the store the screens follow, the
@@ -31,6 +33,30 @@ function getClient(): CreditsClient | null {
   if (!client) {
     client = createCreditsClient({
       baseUrl: features.apiUrl,
+      // AI-39: relay/account requests dispatch through the Swift gateway
+      // with the access token injected from the Keychain. The account
+      // session itself still holds its tokens in JS (pro-mode account
+      // subsystem); the token is deposited into the credits slot at
+      // dispatch and the Authorization header built here is stripped
+      // before the request crosses to native. Pro-off builds never create
+      // this client, so that path is untouched.
+      ...(vaultAvailable()
+        ? {
+            fetch: async (input: string, init?: RequestInit) => {
+              const bridge = nativeVault()!;
+              await bridge.bindCreditsEndpoint(features.apiUrl!);
+              const headers = (init?.headers ?? {}) as Record<string, string>;
+              const auth = headers.Authorization ?? headers.authorization;
+              const token = auth?.startsWith('Bearer ') ? auth.slice('Bearer '.length) : '';
+              if (token) await bridge.storeKeys('credits', [token]);
+              return nativeFetch({
+                provider: 'credits',
+                slot: 'credits',
+                keyIndex: token ? 0 : null,
+              })(input, init);
+            },
+          }
+        : {}),
       appVersion: appVersion().version,
       tokens: {
         get: () => session.currentAccessToken(),

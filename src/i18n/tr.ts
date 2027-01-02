@@ -3083,4 +3083,6 @@ export const tr: Record<keyof typeof en, string> = {
   'qa.coreNote': "DOM senaryoları özel aracı web görünümünde paket fixture'larla çalışır; mantık senaryoları uygulamadaki politika, defter, gizlilik ve taşıma kodunun aynısını kullanır.",
   'qa.shareCsv': "CSV paylaş",
   'qa.workflowPreview': "İş akışı önizlemesi (yalnızca veri)",
+  'qa.runAll': "Tüm otomatik kontrolleri çalıştır",
+  'qa.copySummary': "Özeti kopyala",
 };

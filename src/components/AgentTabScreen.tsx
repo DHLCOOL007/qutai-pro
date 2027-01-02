@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import type { Tab } from '../browser/Tab';
@@ -56,6 +56,7 @@ export function AgentTabScreen({ tab, onClose }: Props) {
 
 function AgentTabBody({ tab, onClose }: { tab: Tab; onClose: () => void }) {
   const styles = useStyles();
+  const insets = useSafeAreaInsets();
   const [task, setTask] = useState<AgentTask | null>(null);
   const [goal, setGoal] = useState('');
   const [observation, setObservation] = useState<AgentWebViewObservation | null>(null);
@@ -224,7 +225,24 @@ function AgentTabBody({ tab, onClose }: { tab: Tab; onClose: () => void }) {
       <View style={styles.host}>
         {task && <AgentWebViewHost sessionId={task.sessionId} style={styles.webView} />}
       </View>
-      <View style={styles.panel}>
+      {/* HUD panel (Run Agent / Pause / Stop / outcomes): absolutely
+          positioned, so it bypasses the SafeAreaView padding above —
+          pad by the insets explicitly or its controls sit under the
+          home indicator / landscape notch. Background still bleeds to
+          the screen edges (bottom/left/right stay 0). The header/host
+          are in normal flow inside the SafeAreaView (pageSheet on iOS,
+          MODAL_SCREEN_EDGES top inset on Android), so they already
+          clear the status/address/tab bars the modal covers. */}
+      <View
+        style={[
+          styles.panel,
+          {
+            paddingBottom: 12 + insets.bottom,
+            paddingLeft: 12 + insets.left,
+            paddingRight: 12 + insets.right,
+          },
+        ]}
+      >
         <ScrollView keyboardShouldPersistTaps="handled">
           {paused && <Text style={styles.note}>{t('agentTab.paused')}</Text>}
           {error && <Text style={styles.error}>{error}</Text>}
@@ -357,6 +375,8 @@ const useStyles = makeStyles((c) => ({
     borderRadius: 10,
     paddingHorizontal: 12,
     paddingVertical: 8,
+    minHeight: 44,
+    justifyContent: 'center',
   },
   buttonText: { color: c.text },
   note: { color: c.textSecondary, marginBottom: 8 },

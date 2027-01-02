@@ -1,5 +1,5 @@
 import { ApiError } from './http';
-import { directWire, type Wire } from './wire';
+import { directWire, nativeRouteFor, type Wire } from './wire';
 import { t } from '../i18n';
 import { createGeminiAccumulator, type GeminiInteraction, type GeminiStep, GeminiStreamError } from './geminiStream';
 import { geminiUsage } from './usage';
@@ -81,10 +81,12 @@ function requestBody(req: ModelRequest, wire: Wire) {
 
 /** One request, streamed or not; both end in the same interaction shape and the same reply. */
 async function request(req: ModelRequest, wire: Wire, stream: boolean): Promise<ModelReply> {
-  const headers = { 'x-goog-api-key': req.apiKey };
+  // Native vault (AI-39): no credential header is built in JS; Swift injects it.
+  const headers: Record<string, string> = req.apiKey ? { 'x-goog-api-key': req.apiKey } : {};
+  const route = wire.replayAs === 'gemini' ? nativeRouteFor('gemini', req) : undefined;
   const onText = req.onText;
   if (!stream || !onText) {
-    return toReply(await wire.json<Interaction>(INTERACTIONS_URL, headers, requestBody(req, wire), req.signal));
+    return toReply(await wire.json<Interaction>(INTERACTIONS_URL, headers, requestBody(req, wire), req.signal, route));
   }
 
   const acc = createGeminiAccumulator();
@@ -101,7 +103,7 @@ async function request(req: ModelRequest, wire: Wire, stream: boolean): Promise<
         throw new GeminiStreamError(e instanceof Error ? e.message : String(e), 'malformed');
       }
       if (text) onText(text);
-    });
+    }, route);
     interaction = acc.finish();
   } catch (e) {
     // Stopping, lost connections, the API's own errors and verdicts stay what they are; anything else
@@ -220,6 +222,9 @@ export const gemini: Provider = {
   models: [
     { id: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen', tag: 'recommended' },
     { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash', tag: 'fastest' },
+    // GA 21 Jul 2026; alias gemini-flash-lite-latest. The adapter sends no
+    // temperature/thinking params, so its minimal-thinking default applies.
+    { id: 'gemini-3.5-flash-lite', name: 'Gemini 3.5 Flash-Lite' },
     { id: 'gemini-4-carbon', name: 'Gemini 4 Carbon', tag: 'strongest' },
   ],
   defaultModel: 'gemini-4-hydrogen',

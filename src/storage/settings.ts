@@ -16,12 +16,27 @@ import { customUserAgentToSave } from '../browser/customUserAgent';
 import { devToolsFor } from '../browser/devTools';
 import { voiceOnlineFor } from '../device/voiceOnlineDefault';
 import { addressBarPositionFor, offersTabStrip } from '../ui/tabStrip';
+import {
+  nativeVault,
+  refreshVaultState,
+  vaultAvailable,
+  vaultCustomHeaderNames,
+  vaultSlot,
+} from '../ai/credentialVault';
+import { migrateCredentialsAtStartup } from '../agent/agentRuntime/credentialMigration';
+import { parseApiKeys } from '../ai/keyRotation';
 
 /** A Mac or an iPad: the address bar starts at the top and the tab strip is offered (UI-73, UI-74). */
 const wideDevice = offersTabStrip(stripDevice);
 
 export type Settings = {
   provider: ProviderId;
+  /**
+   * Per-provider key fields. With the native vault (iOS, AI-39) these are
+   * always '' in loaded/saved settings — keys live in the Keychain and only
+   * their count is known in JS; a non-empty value is a typed, unsaved field
+   * (or the legacy fallback where no vault exists).
+   */
   apiKeys: Record<ProviderId, string>;
   models: Record<ProviderId, string>;
   /**
@@ -335,6 +350,18 @@ export function secureSettingKeys(): string[] {
   );
 }
 
+/** Delete the JS-readable SecureStore copy of a provider's keys (or the custom headers) after vault migration (AI-39). */
+export async function wipeLegacySecretStorage(target: ProviderId | 'customHeaders'): Promise<void> {
+  if (target === 'customHeaders') {
+    await Promise.all(
+      Array.from({ length: MAX_CUSTOM_HEADERS }, (_, i) => SecureStore.deleteItemAsync(KEYS.customHeader(i))),
+    );
+    return;
+  }
+  await SecureStore.deleteItemAsync(KEYS.apiKey(target));
+  if (target === 'anthropic') await SecureStore.deleteItemAsync(KEYS.legacyApiKey);
+}
+
 export const TEXT_ZOOM_MIN = 50;
 export const TEXT_ZOOM_MAX = 200;
 
@@ -604,9 +631,49 @@ export async function loadSettings(): Promise<Settings> {
     } catch {}
   }
 
-  await protectStoredSecrets(get).catch(() => {});
+  if (vaultAvailable()) {
+    // AI-39: move every key + custom-header value into the native Keychain
+    // and wipe the SecureStore copies before settings reach app state, so
+    // raw keys never sit in JS. A provider whose migration fails keeps its
+    // legacy field (and its SecureStore copy) and retries next startup.
+    await migrateSettingsSecretsToVault(settings).catch(() => undefined);
+  } else {
+    await protectStoredSecrets(get).catch(() => {});
+  }
 
   return settings;
+}
+
+/** The load-time half of AI-39 (see credentialMigration.ts for the contract). */
+async function migrateSettingsSecretsToVault(settings: Settings): Promise<void> {
+  const bridge = nativeVault()!;
+  const legacyHeaders = settings.customHeaders;
+  const outcomes = await migrateCredentialsAtStartup({
+    readLegacyKey: (provider) => settings.apiKeys[provider] ?? null,
+    hasNativeCredential: async (provider) => (await bridge.keyInfo(vaultSlot(provider))).count > 0,
+    storeNativeCredential: (provider, key) => bridge.storeKeys(vaultSlot(provider), [key]),
+    storeNativeKeys: (provider, keys) => bridge.storeKeys(vaultSlot(provider), keys),
+    nativeKeyHashes: async (provider) => (await bridge.keyInfo(vaultSlot(provider))).hashes,
+    wipeLegacyKey: (provider) => wipeLegacySecretStorage(provider),
+    readLegacyCustomHeaders: () => legacyHeaders,
+    storeNativeCustomHeaders: (headers) => bridge.storeCustomHeaders('saved', headers),
+    nativeCustomHeaderInfo: () => bridge.customHeaderInfo('saved'),
+    wipeLegacyCustomHeaders: () => wipeLegacySecretStorage('customHeaders'),
+  });
+  for (const id of PROVIDER_ORDER) {
+    if (id !== 'qutai' && outcomes[id] !== 'failed') settings.apiKeys[id] = '';
+  }
+  await refreshVaultState();
+  const nativeNames = vaultCustomHeaderNames();
+  const legacyValued = legacyHeaders.filter((h) => h.value.trim());
+  const headersMigrated =
+    legacyValued.length === 0 ||
+    (nativeNames.length === legacyValued.length &&
+      nativeNames.every((n, i) => n.toLowerCase() === legacyValued[i].name.trim().toLowerCase()));
+  if (headersMigrated) {
+    settings.customHeaders = nativeNames.map((name) => ({ name, value: '' }));
+  }
+  if (settings.customBaseUrl) await bridge.bindCustomEndpoint('saved', settings.customBaseUrl);
 }
 
 /**
@@ -634,8 +701,56 @@ async function protectStoredSecrets(get: (key: string) => Promise<string | null>
   await SecureStore.setItemAsync(KEYS.secretsDeviceOnly, '1');
 }
 
+let lastBoundCustomUrl: string | null = null;
+
 export async function saveSettings(settings: Settings): Promise<void> {
   noteAcceptedLegalVersion(settings.legalAcceptedVersion);
+  // AI-39: with the native vault, typed keys/header values are deposited
+  // into the Keychain and scrubbed from the settings object itself, and the
+  // SecureStore secret entries are deleted rather than rewritten. An empty
+  // field means "keep the saved keys" (clearing is an explicit UI action);
+  // a failed deposit falls back to the SecureStore write so nothing is lost.
+  const vault = vaultAvailable() ? nativeVault() : null;
+  const deposited = new Set<ProviderId>();
+  let headersDeposited = false;
+  if (vault) {
+    for (const id of PROVIDER_ORDER) {
+      if (id === 'qutai') continue;
+      const typed = settings.apiKeys[id]?.trim();
+      if (!typed) {
+        deposited.add(id);
+        continue;
+      }
+      try {
+        if (await vault.storeKeys(vaultSlot(id), parseApiKeys(typed))) {
+          deposited.add(id);
+          settings.apiKeys[id] = '';
+        }
+      } catch {}
+    }
+    const rows = cleanCustomHeaders(settings.customHeaders);
+    const namesChanged =
+      rows.map((h) => h.name.toLowerCase()).join('\n') !==
+      vaultCustomHeaderNames().map((n) => n.toLowerCase()).join('\n');
+    if (rows.some((h) => h.value.trim()) || namesChanged) {
+      try {
+        headersDeposited = await vault.storeCustomHeaders('saved', rows);
+      } catch {}
+    } else {
+      headersDeposited = true;
+    }
+    if (headersDeposited) {
+      settings.customHeaders = rows.map((h) => ({ name: h.name, value: '' }));
+    }
+    if (settings.customBaseUrl !== lastBoundCustomUrl) {
+      try {
+        if (await vault.bindCustomEndpoint('saved', settings.customBaseUrl)) {
+          lastBoundCustomUrl = settings.customBaseUrl;
+        }
+      } catch {}
+    }
+    if (deposited.size || headersDeposited) await refreshVaultState().catch(() => undefined);
+  }
   const set = (key: string, value: string) =>
     value ? SecureStore.setItemAsync(key, value) : SecureStore.deleteItemAsync(key);
   const setSecret = (key: string, value: string) =>
@@ -645,6 +760,7 @@ export async function saveSettings(settings: Settings): Promise<void> {
     set(KEYS.customBaseUrl, settings.customBaseUrl),
     set(KEYS.customImages, String(settings.customImages)),
     ...Array.from({ length: MAX_CUSTOM_HEADERS }, (_, i) => {
+      if (vault && headersDeposited) return SecureStore.deleteItemAsync(KEYS.customHeader(i));
       const h = cleanCustomHeaders(settings.customHeaders)[i];
       return setSecret(KEYS.customHeader(i), h ? JSON.stringify({ name: h.name, value: h.value }) : '');
     }),
@@ -698,7 +814,9 @@ export async function saveSettings(settings: Settings): Promise<void> {
     set(KEYS.permissionsPending, String(settings.permissionsPending)),
     set(KEYS.legalAcceptedVersion, String(settings.legalAcceptedVersion)),
     ...PROVIDER_ORDER.flatMap((id) => [
-      setSecret(KEYS.apiKey(id), settings.apiKeys[id]),
+      vault && deposited.has(id)
+        ? SecureStore.deleteItemAsync(KEYS.apiKey(id))
+        : setSecret(KEYS.apiKey(id), settings.apiKeys[id]),
       set(KEYS.model(id), settings.models[id]),
     ]),
     // Migrated into the per-provider keys above.
